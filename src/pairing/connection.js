@@ -1,36 +1,73 @@
-import { collectChecks, connectionError } from './network.js';
+import { collectChecks, connectionError, iceConnected, isLanCandidate } from './network.js';
 import { dialog, show, preview } from '../ui/dialog.js';
 import { share } from '../chat/share.js';
 
 const $ = (selector) => document.querySelector(selector);
 
-export function watch(connection, attempt, { notify, copy, error, restart }) {
-	let channel, timeout, disconnectTimer, sampling, reverseTimer, disposeChat;
+export function watch({ peer: connection, channel: outgoing, startChecks }, attempt, { notify, copy, error, restart }) {
+	let channel, slowTimer, sampling, disposeChat;
 	let finished = false;
-	const checks = {};
+	const checks = { reached: iceConnected(connection) };
 	const sample = () => collectChecks(connection, checks).catch(() => {});
+	const pairing = new AbortController();
+	const { signal } = pairing;
 
-	function startTimeout() {
-		if (finished) return;
-
-		clearTimeout(timeout);
-		timeout = setTimeout(close, 30000);
+	function showPairingStatus(message) {
+		const status = $('#pairing-status');
+		status.textContent = message;
+		status.hidden = false;
+		if (!attempt.offer) $('#new-invite').hidden = false;
 	}
 
-	function enableReverseChecks(startChecks) {
+	function scheduleSlowConnectionHint() {
+		if (slowTimer || signal.aborted) return;
+
+		slowTimer = setTimeout(() => {
+			if (!$('#pairing-status').hidden) return;
+
+			showPairingStatus(attempt.offer
+				? 'Still waiting. Make sure Device A has scanned this reply.'
+				: 'Still connecting. If Device B shows “Connect from here”, tap it or keep waiting.');
+		}, 30000);
+	}
+
+	// A new route can be useful, but the other device may already have scanned
+	// this code. Leave the current exchange intact until the user starts over.
+	function networkChanged() {
+		if (!attempt.description) return;
+
+		showPairingStatus('The network may have changed. If pairing stalls, start over on both devices for fresh codes.');
+	}
+
+	window.addEventListener('offline', networkChanged, { signal });
+	window.addEventListener('online', networkChanged, { signal });
+
+	const network = navigator.connection;
+	const initialType = network?.type;
+	network?.addEventListener('change', () => {
+		// Browser bandwidth estimates also trigger change events.
+		if (network.type !== initialType) networkChanged();
+	}, { signal });
+
+	connection.addEventListener('icecandidate', ({ candidate }) => {
+		const line = candidate?.candidate;
+		if (!line || !attempt.description || (attempt.lan && !isLanCandidate(line))) return;
+
+		if (!attempt.description.sdp.split('\r\n').includes(`a=${line}`)) networkChanged();
+	}, { signal });
+
+	function enableReverseChecks() {
 		const button = $('#start-checks');
 		const hint = $('#reverse-checks p');
 		$('#reverse-checks').hidden = false;
-		hint.textContent = attempt.lan
-			? 'Device B also checks the connection automatically after five seconds. You can start sooner.'
-			: 'After Device A scans the reply, tap Connect from here if the devices are still waiting.';
+		hint.textContent = 'After Device A scans the reply, tap Connect from here if the devices are still waiting.';
 		button.disabled = false;
 		button.textContent = 'Connect from here';
 
 		async function run() {
 			if (finished || button.disabled || !$('#room').hidden) return;
 
-			clearTimeout(reverseTimer);
+			scheduleSlowConnectionHint();
 			hint.textContent = 'Keep both devices open until connected.';
 			button.disabled = true;
 			button.textContent = 'Checking connection…';
@@ -42,18 +79,18 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 			}
 		}
 
-		// Across networks, outbound ICE checks can fail before A scans the reply.
-		// B can still respond to incoming checks while waiting for confirmation.
 		button.onclick = run;
-		if (attempt.lan) reverseTimer = setTimeout(run, 5000);
+	}
+
+	function stopPairing() {
+		pairing.abort();
+		clearTimeout(slowTimer);
+		clearInterval(sampling);
 	}
 
 	function stopWatching() {
 		finished = true;
-		clearTimeout(reverseTimer);
-		clearTimeout(timeout);
-		clearInterval(sampling);
-		clearTimeout(disconnectTimer);
+		stopPairing();
 		window.removeEventListener('pagehide', leave);
 	}
 
@@ -77,6 +114,7 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 
 	connection.oniceconnectionstatechange = () => {
 		if (finished) return;
+		if (connection.iceConnectionState === 'failed') return close();
 
 		if (
 			connection.iceConnectionState === 'checking'
@@ -86,7 +124,7 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 			sampling = setInterval(sample, 1000);
 		}
 
-		if (['connected', 'completed'].includes(connection.iceConnectionState)) {
+		if (iceConnected(connection)) {
 			checks.reached = true;
 		}
 	};
@@ -111,7 +149,7 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 			if (connection.signalingState === 'closed') return;
 
 			error(
-				connectionError(connection, checks, attempt.description, attempt.offer),
+				connectionError(connection, checks, attempt),
 			);
 
 			$('#retry-mode').hidden = checks.reached === true;
@@ -133,15 +171,13 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 	connection.onconnectionstatechange = () => {
 		if (finished) return;
 
-		if (connection.connectionState === 'failed') close();
+		if (connection.connectionState === 'failed') return close();
+
 		if (connection.connectionState === 'disconnected' && !$('#room').hidden) {
-			clearTimeout(disconnectTimer);
 			$('#status').textContent = 'Reconnecting…';
-			disconnectTimer = setTimeout(close, 10000);
 		}
 
 		if (connection.connectionState === 'connected') {
-			clearTimeout(disconnectTimer);
 			$('#status').textContent = 'Connected';
 		}
 	};
@@ -149,10 +185,8 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 	function open() {
 		if (finished) return;
 
-		clearTimeout(reverseTimer);
-		clearInterval(sampling);
+		stopPairing();
 		window.addEventListener('pagehide', leave, { once: true });
-		clearTimeout(timeout);
 		dialog.close();
 
 		$('#error').hidden = $('#pair').hidden = true;
@@ -186,9 +220,15 @@ export function watch(connection, attempt, { notify, copy, error, restart }) {
 			&& !finished
 			&& $('#room').hidden
 		) {
-			startTimeout();
+			scheduleSlowConnectionHint();
 		}
 	});
 
-	return { attach, dispose, enableReverseChecks };
+	if (outgoing) attach(outgoing);
+	else connection.addEventListener('datachannel', (event) => attach(event.channel), { once: true, signal });
+
+	if (startChecks) enableReverseChecks();
+	else if (attempt.offer) scheduleSlowConnectionHint();
+
+	return dispose;
 }

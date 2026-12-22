@@ -12,7 +12,7 @@ Start with both devices on the same trusted network. A computer on Ethernet and 
 2. On the other device, choose the **Device B** tab and select **Scan invite code**. Scan Device A’s invite to generate a reply. You can also open the invite with your phone’s camera app.
 3. Back on **Device A**, select **Scan reply code** and scan the reply on Device B.
 
-The two scans let each browser tell the other how to connect without a signaling server. Either device can send files once connected.
+The two scans let each browser tell the other how to connect without a signaling server. Either device can send files once connected. Peero remembers your device tab across retries and new sessions until you reload or close the page.
 
 **No camera?** Copy the invite from Device A and send it privately to Device B. Choose **Paste invite link** on Device B, then copy its reply back to the original tab on Device A and choose **Paste reply**. You can mix scans and pasted links.
 
@@ -39,7 +39,13 @@ Keep both tabs open and awake. Refreshing ends the session and clears the chat. 
 - To try **different networks**, select **Different networks?** on Device A before sharing the invite. On Device B, you can choose a STUN server before scanning or enter one when prompted. Use Peero’s scanner or paste the invite in the same browser tab to reuse your choice. The selected address appears above the device tabs.
 - Each device chooses its own trusted STUN server. The server sees that device’s public IP address. Peero remembers the address in this tab across retries and new sessions until you reload or close the tab. Local-only pairing skips STUN without clearing the address. Pairing links never include the server address. If the networks block a direct route, pairing fails.
 
-If a code is hard to scan, tap it to enlarge it and keep the white border in view. Leave both tabs open. On local networks, Device B automatically tries connecting in the other direction. When using STUN, Device B waits so you have time to scan. If the devices are still waiting after Device A scans the reply, tap **Connect from here** on Device B.
+Device B briefly checks whether it can reach Device A before showing the reply. If the check succeeds, Peero keeps that connection. Otherwise, Peero prepares a fresh reply that waits for Device A to initiate. This works the same way with or without STUN. If **Connect from here** appears, use it only if the devices are still waiting after Device A scans the reply.
+
+If a code is hard to scan, tap it to enlarge it and keep the white border in view. Leave both tabs open.
+
+Peero sets no expiry time on QR codes. After 30 seconds of connection checks, it shows a hint and keeps waiting. If the network changes, Peero keeps the displayed code so an exchange already in progress can finish. If pairing fails, choose **Start over** and exchange fresh codes.
+
+During a temporary interruption, leave both tabs open while **Reconnecting…** is displayed. Peero waits for the browser to restore the connection or report a failure. You can disconnect manually at any time.
 
 ## Run locally
 

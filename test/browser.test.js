@@ -405,6 +405,20 @@ test('a late reply cannot change a fresh pairing attempt', async (t) => {
 	assert.ok(await host.locator('#tab-b').isEnabled());
 });
 
+test('opening an invite replaces the enlarged code from the previous session', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.goto(url);
+	await guest.click('#enlarge');
+	await guest.waitForSelector('#large');
+	await guest.goto(await readCode(host));
+	await guest.waitForSelector('#guest');
+	assert.ok(await guest.locator('dialog').isHidden());
+	await paste(host, await readCode(guest));
+	await guest.waitForSelector('#room');
+});
+
 test('scan invite and reply in both orientations', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t, { viewport: { width: 375, height: 812 } });
@@ -418,7 +432,7 @@ test('scan invite and reply in both orientations', async (t) => {
 	assert.ok(await host.locator('#tab-a').isDisabled());
 	assert.ok(await host.locator('#paste-reply').isHidden());
 	await host.waitForSelector('#lan-mode');
-	await host.waitForSelector('#start-checks:enabled');
+	await host.waitForSelector('#enlarge:enabled');
 	await host.waitForSelector('#scan-invite', { state: 'hidden' });
 	await scanCode(guest, host, '#scan');
 	await host.waitForSelector('#room');
@@ -429,7 +443,7 @@ test('scan invite and reply in both orientations', async (t) => {
 		.waitFor({ timeout: 22000 });
 });
 
-for (const timing of ['manual', 'automatic', 'delayed scan']) {
+for (const timing of ['manual', 'automatic', 'late response']) {
 	test(`Device B initiates reverse pairing (${timing})`, async (t) => {
 		const phone = await pageFor(t, { viewport: { width: 375, height: 812 } });
 		await checkReversePairing(phone, await pageFor(t), url, timing);
@@ -438,6 +452,61 @@ for (const timing of ['manual', 'automatic', 'delayed scan']) {
 
 test('tunnel mode and connection diagnostics', async (t) => {
 	await checkTunnelFailure(await pageFor(t), url);
+});
+
+test('starting over during an early check discards the unpublished reply', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			async addIceCandidate() {
+				window.trial = this;
+			}
+		};
+	});
+
+	await guest.goto(await readCode(host));
+	await guest.waitForFunction(() => !!window.trial);
+	assert.ok(await guest.locator('#copy').isDisabled());
+	assert.ok(await guest.locator('#enlarge').isDisabled());
+	await guest.click('#guest a');
+	assert.equal(await guest.evaluate(() => window.trial.signalingState), 'closed');
+	await guest.click('#tab-a');
+	assert.match(new URL(await readCode(guest)).hash, /^#1o/);
+	assert.ok(await guest.locator('#error').isHidden());
+});
+
+test('network changes warn without invalidating the current invite', async (t) => {
+	const host = await pageFor(t);
+	await host.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor(config) {
+				super(config);
+				window.currentPeer = this;
+			}
+		};
+	});
+
+	await host.goto(url);
+
+	const invite = await readCode(host);
+	await host.evaluate(() => {
+		const candidate = new RTCIceCandidate({
+			candidate: 'candidate:1 1 udp 12345 192.168.1.50 50123 typ host',
+			sdpMLineIndex: 0,
+		});
+		window.currentPeer.dispatchEvent(new RTCPeerConnectionIceEvent('icecandidate', { candidate }));
+	});
+
+	await host.waitForSelector('#pairing-status');
+	assert.equal(await readCode(host), invite);
+	await host.click('#new-invite');
+	assert.notEqual(await readCode(host), invite);
+	assert.ok(await host.locator('#pairing-status').isHidden());
+	await host.evaluate(() => window.dispatchEvent(new Event('offline')));
+	await host.waitForSelector('#pairing-status');
+	assert.ok(await host.locator('#scan').isEnabled());
 });
 
 async function checkDialogHeader(page) {
@@ -476,6 +545,8 @@ async function checkCorner(page, outer, inner, edge) {
 }
 
 async function checkReversePairing(initiator, answerer, url, timing) {
+	if (timing === 'manual') await initiator.clock.install();
+	if (timing === 'automatic') await answerer.clock.install();
 	await initiator.addInitScript(() => {
 		// Simulate an initiator which cannot start connectivity checks from the reply.
 		window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -492,17 +563,28 @@ async function checkReversePairing(initiator, answerer, url, timing) {
 		};
 	});
 
-	await answerer.addInitScript(() => {
+	await answerer.addInitScript((timing) => {
+		window.peers = [];
 		window.RTCPeerConnection = class extends RTCPeerConnection {
 			constructor(config) {
 				super(config);
-				window.currentPeer = this;
+				window.peers.push(this);
+			}
+
+			get iceConnectionState() {
+				// Hide success until the fallback starts gathering.
+				if (timing === 'late response' && window.peers.length === 1) return 'checking';
+				return super.iceConnectionState;
+			}
+
+			async addIceCandidate(candidate) {
+				if (timing === 'manual' && this === window.peers[0]) return;
+				return super.addIceCandidate(candidate);
 			}
 		};
-	});
+	}, timing);
 
 	await initiator.goto(`${url}?lan=1`);
-	await answerer.goto(url);
 
 	const invite = await readCode(initiator);
 	assert.match(new URL(invite).hash, /^#1o[\w-]{22}[\w-]+$/);
@@ -510,19 +592,25 @@ async function checkReversePairing(initiator, answerer, url, timing) {
 
 	const reply = await readCode(answerer);
 	assert.match(new URL(reply).hash, /^#1a[\w-]{22}[\w-]+$/);
-	assert.equal(
-		await answerer.evaluate(() => window.currentPeer.remoteDescription.sdp.includes('a=candidate:')),
-		false,
-	);
 
-	if (timing === 'delayed scan') {
-		await answerer.waitForSelector('#start-checks:disabled');
-		await answerer.waitForFunction(() => window.currentPeer.remoteDescription.sdp.includes('a=candidate:'));
+	const peers = await answerer.evaluate(() => window.peers.map((peer) => peer.signalingState));
+	if (timing === 'manual') assert.deepEqual(peers, ['closed', 'stable']);
+	if (timing === 'automatic') assert.deepEqual(peers, ['stable']);
+	if (timing === 'late response') assert.deepEqual(peers, ['stable', 'closed']);
+	assert.equal(await answerer.locator('#start-checks').isVisible(), timing === 'manual');
+
+	if (timing === 'automatic') {
+		await answerer.clock.fastForward(60000);
+		await answerer.getByText('Still waiting.', { exact: false }).waitFor();
+		assert.equal(await readCode(answerer), reply);
 	}
 
 	await paste(initiator, reply);
 	if (timing === 'manual') {
 		await initiator.getByText('Connecting…', { exact: true }).waitFor();
+		await initiator.clock.fastForward(60000);
+		await initiator.getByText('Still connecting.', { exact: false }).waitFor();
+		assert.ok(await initiator.locator('#new-invite').isVisible());
 		await answerer.click('#start-checks');
 	}
 
@@ -585,7 +673,7 @@ test('compact fragments preserve the session, fingerprint and reply SDP in exist
 	await guest.waitForSelector('#room');
 });
 
-test('STUN reply waits for the scan before initiating reverse checks', async (t) => {
+test('STUN fallback waits for the scan when the early check gets no response', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t);
 	for (const page of [host, guest]) {
@@ -596,6 +684,8 @@ test('STUN reply waits for the scan before initiating reverse checks', async (t)
 					super({ iceServers: [] });
 					window.currentPeer = this;
 				}
+
+				async addIceCandidate() {}
 			};
 		});
 	}
@@ -622,6 +712,22 @@ test('STUN reply waits for the scan before initiating reverse checks', async (t)
 	await paste(host, reply);
 	await host.waitForSelector('#room');
 	await guest.waitForSelector('#room');
+	await guest.evaluate(() => {
+		window.setPeerState = (value) => {
+			Object.defineProperty(window.currentPeer, 'connectionState', { value, configurable: true });
+			window.currentPeer.dispatchEvent(new Event('connectionstatechange'));
+		};
+
+		window.setPeerState('disconnected');
+	});
+
+	await guest.clock.fastForward(60000);
+	assert.equal(await guest.locator('#status').textContent(), 'Reconnecting…');
+	await guest.evaluate(() => window.setPeerState('connected'));
+	assert.equal(await guest.locator('#status').textContent(), 'Connected');
+	assert.ok(await guest.locator('#composer').isVisible());
+	await guest.evaluate(() => window.setPeerState('failed'));
+	assert.equal(await guest.locator('#status').textContent(), 'Disconnected');
 });
 
 test('Device B can configure STUN before scanning and reuse its own server', async (t) => {
@@ -670,7 +776,9 @@ test('Device B can configure STUN before scanning and reuse its own server', asy
 	await host.click('#leave');
 	await host.click('#confirm a');
 	await host.waitForSelector('#discovery');
-	await guest.click('#tab-b');
+	assert.ok(await host.locator('#tab-a[aria-selected="true"]').isVisible());
+	assert.ok(await guest.locator('#tab-b[aria-selected="true"]').isVisible());
+	assert.ok(await guest.locator('#scan-invite').isVisible());
 	await paste(guest, await readCode(host));
 	await guest.waitForSelector('#guest');
 	await paste(host, await readCode(guest));
@@ -786,9 +894,13 @@ async function checkTunnelFailure(page, url) {
 
 	await page.click('#retry-mode');
 	await page.waitForSelector('#lan-mode');
+	assert.ok(await page.locator('#scan-invite').isVisible());
 	await page.click('#switch-mode');
 	await page.waitForSelector('#discovery');
 	assert.equal(await page.locator('#discovery strong').textContent(), 'stun:b.example');
+	await page.reload();
+	await page.waitForSelector('#enlarge:enabled');
+	assert.ok(await page.locator('#tab-a[aria-selected="true"]').isVisible());
 }
 
 async function checkStreaming(sender, receiver) {

@@ -23,13 +23,13 @@ import {
 	Send,
 	X,
 } from 'lucide';
-import { generate, readLink, draw, createPeer } from './pairing/pair.js';
+import { generate, writeLink, readLink, draw, createPeer } from './pairing/pair.js';
 import { sessionId, maxLinkLength } from './pairing/codec.js';
 import { watch } from './pairing/connection.js';
-import { setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
+import { dialog, setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
-let peer, session, link, sessionWatch, toastTimer, stun;
+let peer, session, link, disposeSession, toastTimer, stun;
 let localOnly = false;
 createIcons({
 	icons: {
@@ -94,12 +94,14 @@ function resetPairing(event) {
 }
 
 function restart(lan = localOnly || !stun) {
-	sessionWatch?.dispose();
-	sessionWatch = peer = session = undefined;
+	const selectedTab = $('[role="tab"][aria-selected="true"]').id;
+	disposeSession?.();
+	disposeSession = peer = session = undefined;
 	$('main').replaceWith(initialMain.cloneNode(true));
 	$('#toast').hidden = true;
 	history.replaceState(null, '', location.pathname);
 	setupPairing();
+	selectTab(document.getElementById(selectedTab));
 	start(null, lan);
 }
 
@@ -137,6 +139,7 @@ function setupPairing() {
 	$('#copy').onclick = () => copy(link);
 	$('.brand').onclick = resetPairing;
 	$('#guest a').onclick = resetPairing;
+	$('#new-invite').onclick = resetPairing;
 	$('#retry-mode').onclick = (event) => {
 		event.preventDefault();
 		restart(!session.lan);
@@ -164,7 +167,8 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 
 	if (!invite || !lan) localOnly = lan;
 
-	sessionWatch?.dispose();
+	dialog.close();
+	disposeSession?.();
 	peer = connection;
 	$('#pair').hidden = false;
 	$('#error').hidden = $('#retry-mode').hidden = true;
@@ -178,10 +182,10 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 
 	const attempt = { id: invite?.id ?? sessionId(), lan, offer: invite?.description };
 	session = attempt;
-	sessionWatch = watch(connection, attempt, { notify, copy, error, restart });
 
-	const { attach, enableReverseChecks } = sessionWatch;
+	const actions = { notify, copy, error, restart };
 	$('#reverse-checks').hidden = true;
+	$('#pairing-status').hidden = $('#new-invite').hidden = true;
 	link = undefined;
 	$('#guest').hidden = !invite;
 	$('#scan').hidden = $('#paste-reply').hidden = !!invite;
@@ -194,32 +198,32 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 		$('#subtitle').textContent = 'Keep this page open while Device A connects.';
 		$('#panel-b').prepend($('.code'));
 		$('#tab-b small').textContent = 'Show reply';
+		$('#tab-b').disabled = false;
 		selectTab($('#tab-b'));
 		$('#tab-a').disabled = true;
-		$('#code-hint').textContent = 'On Device A, select Scan reply code and scan this code.';
+		$('#code-hint').textContent = 'Preparing connection…';
 		$('#copy span').textContent = 'Copy reply link';
-		connection.ondatachannel = (event) => {
-			connection.ondatachannel = null;
-			attach(event.channel);
-		};
 	}
-	else {
-		attach(connection.createDataChannel('peero'));
-	}
+
+	const pending = new AbortController();
+	disposeSession = () => {
+		pending.abort();
+		connection.close();
+	};
 
 	try {
-		const result = await generate(
-			connection,
-			session.id,
-			invite?.description,
-			lan,
-		);
-		if (connection !== peer) return;
+		const result = await generate(connection, attempt, stun, pending.signal);
+		if (pending.signal.aborted) {
+			result.peer.close();
+			return;
+		}
 
+		peer = connection = result.peer;
 		attempt.description = result.description;
-		if (result.startChecks) enableReverseChecks(result.startChecks);
+		link = writeLink(attempt);
+		disposeSession = watch(result, attempt, actions);
+		if (invite) $('#code-hint').textContent = 'On Device A, select Scan reply code and scan this code.';
 
-		link = result.link;
 		$('#copy').disabled = $('#scan').disabled = false;
 		await draw($('#qr'), link);
 		if (connection !== peer) return;
@@ -229,6 +233,11 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	}
 	catch (failure) {
 		if (connection === peer) {
+			if (!link) connection.close();
+			if (invite && !link) {
+				$('#code-hint').textContent = 'Could not prepare a reply. Start over to try again.';
+			}
+
 			if (failure instanceof RangeError && !link) {
 				error('Pairing data is too large to share. Try again with fewer active network adapters.');
 				return;
@@ -256,7 +265,13 @@ async function accept(value, expected) {
 			return await start(input);
 		}
 
-		if (!session || input.description.type !== 'answer' || input.id !== session.id || input.lan !== session.lan) {
+		if (
+			session?.description?.type !== 'offer'
+			|| connection.signalingState !== 'have-local-offer'
+			|| input.description.type !== 'answer'
+			|| input.id !== session.id
+			|| input.lan !== session.lan
+		) {
 			throw Error();
 		}
 
@@ -266,6 +281,9 @@ async function accept(value, expected) {
 		$('#switch-mode').hidden = $('#local-only').hidden = true;
 		selectTab($('#tab-a'));
 		$('#tab-b').disabled = $('#scan').disabled = $('#paste-reply').disabled = true;
+		$('#paste-reply').hidden = true;
+		$('#new-invite').hidden = false;
+		$('#code-hint').textContent = 'Reply received. Keep both devices open until connected.';
 		$('#scan').textContent = 'Connecting…';
 	}
 	catch {
@@ -306,7 +324,7 @@ else if (
 	|| !Uint8Array.fromHex
 	|| !Uint8Array.prototype.toHex
 	|| !Promise.withResolvers
-	|| !AbortSignal.timeout
+	|| !AbortSignal.prototype.throwIfAborted
 ) {
 	$('#pair').hidden = true;
 	error("Update your browser to use Peero's QR codes and pairing links.");

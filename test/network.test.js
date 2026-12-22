@@ -56,8 +56,9 @@ test('distinguish different IPv4 ranges from unanswered same-range checks', () =
 	};
 
 	const checks = { sent: 234, received: 0, replies: 0 };
-	assert.match(connectionError(peer, checks), /different IPv4 ranges/);
+	assert.match(connectionError(peer, checks, { lan: true }), /different IPv4 ranges/);
+	assert.match(connectionError(peer, checks, { lan: false }), /No checks came back/);
 	peer.remoteDescription = description('192.168.1.39');
-	assert.match(connectionError(peer, checks), /No checks came back/);
+	assert.match(connectionError(peer, checks, { lan: true }), /No checks came back/);
 	assert.doesNotMatch(connectionError(peer, checks), /192\.168/);
 });

@@ -11,6 +11,12 @@ function candidate(line) {
 	return { protocol: protocol.toLowerCase(), type, address };
 }
 
+export function isLanCandidate(line) {
+	const c = candidate(line);
+	return c.protocol === 'udp' && c.type === 'host'
+		&& ['LAN IPv4', 'mDNS'].includes(kind(c.address));
+}
+
 // Keep the browser's own credentials and ports. Only narrow the routes we
 // advertise to the other browser, never invent a candidate or IP address.
 export function lanDescription({ type, sdp }) {
@@ -18,9 +24,7 @@ export function lanDescription({ type, sdp }) {
 	const lines = sdp.split('\r\n').filter((line) => {
 		if (!line.startsWith('a=candidate:')) return true;
 
-		const c = candidate(line);
-		if (c.protocol !== 'udp' || c.type !== 'host') return false;
-		if (!['LAN IPv4', 'mDNS'].includes(kind(c.address))) return false;
+		if (!isLanCandidate(line)) return false;
 
 		found = true;
 		return true;
@@ -53,6 +57,10 @@ function privatePrefixes(description) {
 		.map((c) => c.address.slice(0, c.address.lastIndexOf('.')));
 }
 
+export function iceConnected(peer) {
+	return ['connected', 'completed'].includes(peer.iceConnectionState);
+}
+
 // Keep counts only. No raw addresses or session credentials go into diagnostics.
 export async function collectChecks(peer, checks) {
 	const stats = await peer.getStats();
@@ -78,21 +86,16 @@ export async function collectChecks(peer, checks) {
 	}
 }
 
-export function connectionError(
-	peer,
-	checks,
-	localDescription,
-	remoteDescription = peer.remoteDescription,
-) {
-	const local = routes(localDescription ?? peer.localDescription);
+export function connectionError(peer, checks, attempt = {}) {
+	const localDescription = attempt.description ?? peer.localDescription;
+	const remoteDescription = attempt.offer ?? peer.remoteDescription;
+	const local = routes(localDescription);
 	const remote = routes(remoteDescription);
 	const details = `This device: ${local}. Other device: ${remote}. ICE: ${peer.iceConnectionState}. Checks sent: ${checks.sent ?? 'unknown'}, received: ${checks.received ?? 'unknown'}, replies: ${checks.replies ?? 'unknown'}.`;
-	if (
-		checks.reached
-		|| ['connected', 'completed'].includes(peer.iceConnectionState)
-	) {
+
+	if (checks.reached || iceConnected(peer)) {
 		return (
-			`A network path worked, but the data channel did not open. Refresh both devices and pair again. ${details}`
+			`A network path worked, but the data channel did not open. Start over and exchange fresh codes. ${details}`
 		);
 	}
 
@@ -100,16 +103,14 @@ export function connectionError(
 		peer.localDescription?.type === 'answer'
 			? 'The first device did not connect.'
 			: 'No direct route opened.';
-	const left = privatePrefixes(localDescription ?? peer.localDescription);
-	const right = privatePrefixes(remoteDescription);
-	if (
-		left.length
-		&& right.length
-		&& !left.some((prefix) => right.includes(prefix))
-	) {
-		return (
-			`${reason} The devices advertised different IPv4 ranges. Check whether one is using guest Wi-Fi, a second router or a VPN. ${details}`
-		);
+	if (attempt.lan) {
+		const left = privatePrefixes(localDescription);
+		const right = privatePrefixes(remoteDescription);
+		if (left.length && right.length && !left.some((prefix) => right.includes(prefix))) {
+			return (
+				`${reason} The devices advertised different IPv4 ranges. Check whether one is using guest Wi-Fi, a second router or a VPN. ${details}`
+			);
+		}
 	}
 
 	if (checks.sent && checks.replies === 0 && checks.received === 0) {

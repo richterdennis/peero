@@ -1,4 +1,4 @@
-import { lanDescription } from './network.js';
+import { collectChecks, iceConnected, lanDescription } from './network.js';
 import { encode, decode } from './codec.js';
 import QRCode from 'qrcode';
 
@@ -22,8 +22,8 @@ export function createPeer(stun) {
 	return new RTCPeerConnection({ iceServers: [{ urls: stun }] });
 }
 
-// Device B can answer incoming ICE checks while it defers its own.
-async function prepareReply(peer, { sdp }) {
+// Keep candidates separate so a fallback can wait without starting outbound ICE.
+function splitOffer({ sdp }) {
 	const candidates = [];
 	const lines = sdp.split('\r\n').filter((line) => {
 		if (line.startsWith('a=candidate:')) {
@@ -33,40 +33,108 @@ async function prepareReply(peer, { sdp }) {
 
 		return line !== 'a=end-of-candidates';
 	});
-	await peer.setRemoteDescription({ type: 'offer', sdp: lines.join('\r\n') });
-
-	// Release Device A's candidates when the reverse checks start.
-	return async () => {
-		for (const candidate of candidates) await peer.addIceCandidate(candidate);
-		await peer.addIceCandidate(null);
-	};
+	return { offer: { type: 'offer', sdp: lines.join('\r\n') }, candidates };
 }
 
-export async function generate(peer, id, offer, lan) {
-	let startChecks;
-	if (offer) startChecks = await prepareReply(peer, lan ? lanDescription(offer) : offer);
-	await peer.setLocalDescription();
+async function startChecks(peer, candidates) {
+	for (const candidate of candidates) await peer.addIceCandidate(candidate);
+	await peer.addIceCandidate(null);
+}
 
-	if (peer.iceGatheringState !== 'complete') {
-		const { promise, resolve } = Promise.withResolvers();
-		const signal = AbortSignal.timeout(6000);
-		signal.addEventListener('abort', () => resolve(), { once: true });
+function reached(peer, checks) {
+	return peer.connectionState !== 'failed'
+		&& peer.iceConnectionState !== 'failed'
+		&& (iceConnected(peer) || checks?.reached);
+}
 
-		function check() {
-			if (peer.iceGatheringState === 'complete') resolve();
-		}
+async function waitForIce(peer, event, ready, timeout, signal) {
+	signal.throwIfAborted();
+	if (ready()) return;
 
-		peer.addEventListener('icegatheringstatechange', check, { signal });
-		await promise;
-		peer.removeEventListener('icegatheringstatechange', check);
+	const { promise, resolve } = Promise.withResolvers();
+	const timer = setTimeout(resolve, timeout);
+	function check() {
+		if (ready()) resolve();
 	}
 
-	if (!peer.localDescription?.sdp.includes('a=candidate:')) throw Error();
+	signal.addEventListener('abort', resolve, { once: true });
+	peer.addEventListener(event, check);
+	await promise;
+	clearTimeout(timer);
+	signal.removeEventListener('abort', resolve);
+	peer.removeEventListener(event, check);
+	signal.throwIfAborted();
+}
 
-	const description = lan
-		? lanDescription(peer.localDescription)
-		: peer.localDescription;
-	return { description, link: encode(base, id, description, lan), startChecks };
+async function gather(peer, lan, signal) {
+	await peer.setLocalDescription();
+	await waitForIce(peer, 'icegatheringstatechange', () => peer.iceGatheringState === 'complete', 6000, signal);
+
+	const description = peer.localDescription;
+	if (!description?.sdp.includes('a=candidate:')) throw Error();
+
+	return lan ? lanDescription(description) : description;
+}
+
+async function probe(peer, candidates, signal) {
+	try {
+		await startChecks(peer, candidates);
+	}
+	catch {
+		// A browser can reject a remote candidate. A can still try our reply.
+		return;
+	}
+
+	await waitForIce(peer, 'iceconnectionstatechange', () => reached(peer) || peer.iceConnectionState === 'failed', 1200, signal);
+}
+
+export async function generate(peer, { offer, lan }, stun, signal) {
+	if (!offer) {
+		const channel = peer.createDataChannel('peero');
+		return { peer, channel, description: await gather(peer, lan, signal) };
+	}
+
+	const remote = splitOffer(lan ? lanDescription(offer) : offer);
+	await peer.setRemoteDescription(remote.offer);
+
+	const active = { peer, description: await gather(peer, lan, signal) };
+	await probe(peer, remote.candidates, signal);
+	signal.throwIfAborted();
+	if (reached(peer)) return active;
+
+	// Keep the trial alive during fallback gathering. A late successful check
+	// can already have established a route at A, even before B's event fires.
+	const fallback = createPeer(lan ? undefined : stun);
+	const cancel = () => fallback.close();
+	signal.addEventListener('abort', cancel, { once: true });
+	try {
+		await fallback.setRemoteDescription(remote.offer);
+
+		const description = await gather(fallback, lan, signal);
+		const checks = {};
+		await collectChecks(peer, checks).catch(() => {});
+		signal.throwIfAborted();
+		if (reached(peer, checks)) {
+			fallback.close();
+			return active;
+		}
+
+		peer.close();
+		return { peer: fallback, description, startChecks: () => startChecks(fallback, remote.candidates) };
+	}
+	catch (error) {
+		fallback.close();
+		if (!signal.aborted && reached(peer)) return active;
+
+		throw error;
+	}
+	finally {
+		signal.removeEventListener('abort', cancel);
+	}
+}
+
+export function writeLink({ id, description, lan }) {
+	return encode(base, id, description, lan);
 }
 
 export function draw(canvas, link) {
