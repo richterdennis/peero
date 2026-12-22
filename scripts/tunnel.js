@@ -1,0 +1,153 @@
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { extname } from 'node:path';
+import { createInterface } from 'node:readline';
+import { build } from 'vite';
+import { cloudflared } from './cloudflared.js';
+
+const executable = await cloudflared();
+const types = {
+	'.html': 'text/html; charset=utf-8',
+	'.css': 'text/css',
+	'.js': 'text/javascript',
+	'.svg': 'image/svg+xml',
+	'.woff2': 'font/woff2',
+};
+
+// Publish just the generated assets. No paths from HTTP requests reach the filesystem.
+let assets = new Map();
+const ready = Promise.withResolvers();
+
+const watcher = await build({
+	base: './',
+	logLevel: 'error',
+	build: { watch: {}, write: false },
+	plugins: [
+		{
+			name: 'peero-tunnel',
+			generateBundle: {
+				order: 'post',
+				async handler(_, bundle) {
+					const next = new Map();
+					for (const file of Object.values(bundle)) {
+						if (types[extname(file.fileName)]) {
+							next.set(
+								`/${file.fileName}`,
+								file.type === 'chunk' ? file.code : file.source,
+							);
+						}
+					}
+
+					next.set('/mark.svg', await readFile('public/mark.svg'));
+					if (!next.has('/index.html')) throw Error('Missing Peero index');
+
+					if (assets.size) {
+						console.log(
+							'Rebuilt. Refresh both devices to use the new version.',
+						);
+					}
+
+					assets = next;
+					ready.resolve();
+				},
+			},
+		},
+	],
+});
+
+watcher.on('event', (event) => {
+	if (event.code === 'ERROR') {
+		console.error(event.error);
+		ready.reject(event.error);
+	}
+});
+
+let address;
+const server = createServer((req, res) => {
+	const path = req.url.split('?')[0];
+	const file = path === '/' ? '/index.html' : path;
+
+	if (!assets.has(file) || !['GET', 'HEAD'].includes(req.method)) {
+		return res.writeHead(404).end();
+	}
+
+	res.writeHead(200, {
+		'Content-Type': types[extname(file)],
+		'Cache-Control': 'no-store',
+		'X-Content-Type-Options': 'nosniff',
+	});
+
+	const content = assets.get(file);
+
+	if (file === '/index.html' && address) {
+		return res.end(
+			String(content).replace(
+				'<head>',
+				`<head><meta name="peero-origin" content="${address}/">`,
+			),
+		);
+	}
+
+	res.end(content);
+});
+
+let child;
+let closing = false;
+async function stop(code) {
+	if (closing) return;
+
+	closing = true;
+	process.exitCode = code;
+
+	child?.kill();
+	server.close();
+	server.closeAllConnections();
+	await watcher.close();
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop(0));
+
+try {
+	await ready.promise;
+	await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+
+	const origin = `http://127.0.0.1:${server.address().port}`;
+	console.log('Starting a temporary public Cloudflare Quick Tunnel…');
+
+	child = spawn(executable, ['tunnel', '--no-autoupdate', '--url', origin], {
+		stdio: ['ignore', 'pipe', 'pipe'],
+		windowsHide: true,
+	});
+
+	child.once('error', (error) => {
+		console.error(error);
+		stop(1);
+	});
+
+	child.once('exit', (code) => stop(code ?? 1));
+
+	for (const input of [child.stdout, child.stderr]) {
+		createInterface({ input }).on('line', (line) => {
+			const url = line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)?.[0];
+			if (url && !address) {
+				address = url;
+				console.log([
+					'',
+					`Open on this computer: ${origin}/`,
+					`Public URL used by the QR code: ${url}/`,
+					'',
+					'Allow a few seconds for the tunnel to connect. Press Ctrl+C to stop sharing.',
+					'',
+				].join('\n'));
+			}
+			else if (/ERR|failed|error|Registered tunnel connection/i.test(line)) {
+				console.log(line);
+			}
+		});
+	}
+}
+catch (error) {
+	console.error(error);
+	await stop(1);
+}

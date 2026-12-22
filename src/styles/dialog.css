@@ -1,0 +1,313 @@
+dialog {
+	--dialog-gutter: 24px;
+	--inner-radius: 12px;
+	color: inherit;
+	width: min(460px, 94vw);
+	max-height: 92dvh;
+	border-radius: 22px;
+	padding: var(--dialog-gutter);
+	box-shadow:
+		0 24px 80px #180e4040,
+		0 4px 16px #24144814;
+	overscroll-behavior: contain;
+}
+
+dialog[open],
+dialog > :is(section, form) {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+dialog > :is(section, form) {
+	flex: none;
+}
+
+dialog::backdrop {
+	background: #1d163366;
+	backdrop-filter: blur(6px);
+}
+
+#dialog-bar,
+#dialog-title {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+#dialog-bar {
+	justify-content: space-between;
+	flex: none;
+}
+
+#dialog-title svg {
+	width: 40px;
+	height: 40px;
+	padding: 9px;
+	border-radius: 12px;
+	background: var(--wash);
+	color: var(--violet);
+}
+
+#close {
+	flex: none;
+	width: 44px;
+	height: 44px;
+	margin: -2px -8px -2px 0;
+	padding: 0;
+	border: 5px solid white;
+	border-radius: 50%;
+	color: var(--muted);
+	background: #f7f6fb;
+	outline-offset: -4px;
+}
+
+#close:is(:hover, :focus-visible, :active) {
+	color: var(--accent);
+	background: var(--wash);
+}
+
+dialog p {
+	font-size: 15px;
+}
+
+dialog:where(:has(#large:not([hidden]))) {
+	width: min(94vw, 78dvh, 840px);
+}
+
+dialog:where(:has(#scanner:not([hidden]))) {
+	width: min(94vw, 640px);
+}
+
+.camera {
+	position: relative;
+	container-type: inline-size;
+	overflow: hidden;
+	border-radius: 14px;
+	background: var(--ink);
+}
+
+.camera video {
+	aspect-ratio: auto;
+	max-height: 60dvh;
+	object-fit: contain;
+	min-width: 0;
+}
+
+.camera::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	box-sizing: border-box;
+	height: min(80%, 82cqw);
+	aspect-ratio: 1;
+	border: 3px solid white;
+	border-radius: 20px;
+	--corner: linear-gradient(white, white);
+	mask:
+		var(--corner) top left,
+		var(--corner) top right,
+		var(--corner) bottom left,
+		var(--corner) bottom right;
+	mask-size: 15% 15%;
+	mask-repeat: no-repeat;
+	pointer-events: none;
+}
+
+#scanner p {
+	text-align: center;
+	text-wrap: balance;
+	font-size: 14px;
+}
+
+#stun input {
+	width: 100%;
+	border: 1px solid var(--line);
+	border-radius: var(--inner-radius);
+}
+
+#stun label {
+	margin-bottom: -8px;
+	font-weight: 700;
+	font-size: 14px;
+}
+
+#stun input,
+#manual textarea {
+	padding: 12px;
+	font-size: 16px;
+	line-height: 1.5;
+	background: #faf9ff;
+}
+
+#stun input:focus,
+#manual textarea:focus {
+	outline: 3px solid var(--wash);
+	outline-offset: 0;
+	border-color: var(--violet);
+	background: white;
+}
+
+#confirm > div {
+	display: flex;
+	justify-content: flex-end;
+	gap: 12px;
+	margin-top: 4px;
+}
+
+#confirm a {
+	background: #bb294c;
+	color: white;
+	border-color: transparent;
+}
+
+#confirm a:hover {
+	background: #a51d40;
+}
+
+dialog:has(#confirm:not([hidden])) #dialog-title svg {
+	background: #fff0f3;
+	color: #bb294c;
+}
+
+dialog:where(:has(#info:not([hidden]))) {
+	width: min(94vw, 520px);
+}
+
+#info {
+	gap: 0;
+}
+
+#info ol {
+	list-style: none;
+	padding: 0;
+	margin: 4px 0 20px;
+}
+
+#info li {
+	position: relative;
+	padding-left: 40px;
+	counter-increment: step;
+}
+
+#info li + li {
+	margin-top: 16px;
+}
+
+#info li::before {
+	content: counter(step);
+	position: absolute;
+	left: 0;
+	top: 0;
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	background: var(--wash);
+	color: var(--accent);
+	font-weight: 800;
+	font-size: 14px;
+}
+
+#info p {
+	font-size: 14px;
+	margin-top: 4px;
+}
+
+#info details {
+	border-top: 1px solid var(--line);
+	padding: 14px 0;
+}
+
+#info details:last-child {
+	padding-bottom: 4px;
+}
+
+#info summary {
+	cursor: pointer;
+	font-size: 14px;
+	font-weight: 750;
+	color: var(--accent);
+}
+
+dialog:where(:has(#viewer:not([hidden]))) {
+	width: fit-content;
+	max-width: 94vw;
+}
+
+#viewer img {
+	display: block;
+	max-height: 68dvh;
+	max-width: 100%;
+	margin-inline: auto;
+	border-radius: var(--inner-radius);
+}
+
+#viewer > div {
+	flex-wrap: wrap;
+	font-size: 14px;
+	overflow-wrap: anywhere;
+}
+
+#viewer strong {
+	min-width: 0;
+}
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+	dialog {
+		--dialog-gutter: 18px;
+	}
+
+	dialog[open]:has(:is(#manual, #stun, #confirm):not([hidden])) {
+		margin: auto auto 0;
+		width: 100%;
+		max-width: none;
+		border-radius: 22px 22px 0 0;
+		padding-bottom: max(24px, env(safe-area-inset-bottom));
+	}
+
+	dialog[open]:has(:is(#scanner, #large, #viewer, #info):not([hidden])) {
+		margin: 0;
+		width: 100%;
+		height: 100dvh;
+		max-width: none;
+		max-height: none;
+		padding: max(var(--dialog-gutter), env(safe-area-inset-top))
+			max(var(--dialog-gutter), env(safe-area-inset-right))
+			max(var(--dialog-gutter), env(safe-area-inset-bottom))
+			max(var(--dialog-gutter), env(safe-area-inset-left));
+		border: 0;
+		border-radius: 0;
+		overscroll-behavior: contain;
+	}
+
+	dialog > :is(section, form) {
+		flex-shrink: 1;
+		overflow: auto;
+		margin: -6px;
+		padding: 6px;
+	}
+
+	dialog > :is(section, form) > * {
+		flex-shrink: 0;
+	}
+
+	#large {
+		min-height: 0;
+		object-fit: contain;
+		margin: auto;
+	}
+
+	#viewer,
+	#scanner {
+		margin-block: auto;
+	}
+
+	#viewer img,
+	#scanner video {
+		max-height: calc(100dvh - 204px);
+	}
+
+}

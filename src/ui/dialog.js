@@ -1,0 +1,208 @@
+import {
+	createElement,
+	MonitorSmartphone,
+	ScanLine,
+	ClipboardPaste,
+	CircleHelp,
+	Image as ImageIcon,
+	QrCode,
+	Unplug,
+} from 'lucide';
+import { scan } from './scanner.js';
+
+const $ = (selector) => document.querySelector(selector);
+export const dialog = $('dialog');
+
+const video = $('video');
+let current;
+const dialogIcons = {
+	scanner: ScanLine,
+	stun: MonitorSmartphone,
+	manual: ClipboardPaste,
+	info: CircleHelp,
+	viewer: ImageIcon,
+	large: QrCode,
+	confirm: Unplug,
+};
+
+export function show(selector, title) {
+	current?.abort();
+	current = new AbortController();
+
+	const content = $(selector);
+	const icon = createElement(dialogIcons[content.id]);
+	icon.setAttribute('aria-hidden', 'true');
+	$('#dialog-title').replaceChildren(icon, title ?? content.dataset.title);
+	for (const child of dialog.children) {
+		child.hidden = child.id !== 'dialog-bar' && child !== content;
+	}
+
+	dialog.showModal();
+	dialog.scrollTop = 0;
+	content.scrollTop = 0;
+	return current.signal;
+}
+
+window.addEventListener('pagehide', () => current?.abort());
+dialog.onclose = () => {
+	if (dialog.open) return;
+
+	current?.abort();
+	$('#viewer img').removeAttribute('src');
+	$('#viewer a').removeAttribute('href');
+};
+
+export function preview(url, name) {
+	$('#viewer img').src = url;
+	$('#viewer img').alt = name;
+	$('#viewer strong').textContent = name;
+	$('#viewer a').href = url;
+	$('#viewer a').download = name;
+	show('#viewer');
+}
+
+export function chooseStunServer(createPeer) {
+	const form = $('#stun');
+	const input = $('#stun-url');
+	const { promise, resolve } = Promise.withResolvers();
+	const signal = show('#stun');
+
+	input.setCustomValidity('');
+	input.focus();
+	input.oninput = () => input.setCustomValidity('');
+
+	form.onsubmit = (event) => {
+		event.preventDefault();
+		try {
+			const address = input.value.trim().replace(/^stun:/i, 'stun:');
+			if (!address) throw new TypeError();
+
+			resolve(createPeer(address));
+			dialog.close();
+		}
+		catch {
+			input.setCustomValidity('Enter a STUN address such as stun:host.example:3478. TURN relays are not supported.');
+			input.reportValidity();
+		}
+	};
+
+	signal.addEventListener('abort', () => {
+		form.reset();
+		form.onsubmit = null;
+		resolve(null);
+	}, { once: true });
+
+	return promise;
+}
+
+$('#close').onclick = $('#cancel').onclick = () => dialog.close();
+// Older browsers lack native dialog light dismissal.
+if (!('closedBy' in dialog)) {
+	let startedOutside = false;
+	function onBackdrop(event) {
+		if (event.target !== dialog) return false;
+
+		const { left, right, top, bottom } = dialog.getBoundingClientRect();
+		return (
+			event.clientX < left
+			|| event.clientX >= right
+			|| event.clientY < top
+			|| event.clientY >= bottom
+		);
+	}
+
+	dialog.onpointerdown = (event) => {
+		startedOutside = event.isPrimary && event.button === 0 && onBackdrop(event);
+	};
+
+	dialog.onclick = (event) => {
+		if (startedOutside && onBackdrop(event)) dialog.close();
+		startedOutside = false;
+	};
+}
+
+$('#help').onclick = () => show('#info');
+$('#leave').onclick = () => show('#confirm');
+
+$('#enlarge').onclick = () => {
+	$('#large').src = $('#qr').toDataURL();
+	show('#large');
+};
+
+export function setupPairingDialogs(accept, error) {
+	let expected;
+	$('#paste').onclick = $('#paste-reply').onclick = (event) => {
+		expected = event.currentTarget.id === 'paste' ? 'offer' : 'answer';
+		show(
+			'#manual',
+			expected === 'offer' ? 'Paste invite link' : 'Paste reply link',
+		);
+
+		$('#manual').reset();
+		$('#manual textarea').focus();
+	};
+
+	$('#manual').onsubmit = (event) => {
+		event.preventDefault();
+		dialog.close();
+		accept($('#manual textarea').value, expected);
+	};
+
+	$('#scan-invite').onclick = () => openScanner('offer');
+	$('#scan').onclick = () => openScanner('answer');
+
+	async function openScanner(expected) {
+		const signal = show(
+			'#scanner',
+			expected === 'offer' ? 'Scan the invite code' : 'Scan the reply code',
+		);
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({
+				video: {
+					facingMode: { ideal: 'environment' },
+					width: { ideal: 1920 },
+					height: { ideal: 1080 },
+				},
+			});
+			if (signal.aborted || !dialog.open) {
+				return stream.getTracks().forEach((track) => track.stop());
+			}
+
+			signal.addEventListener(
+				'abort',
+				() => {
+					stream.getTracks().forEach((track) => track.stop());
+					if (video.srcObject === stream) video.srcObject = null;
+				},
+				{ once: true },
+			);
+
+			video.srcObject = stream;
+			await video.play();
+
+			const track = stream.getVideoTracks()[0];
+			if (track.getCapabilities?.().focusMode?.includes('continuous')) {
+				await track
+					.applyConstraints({ advanced: [{ focusMode: 'continuous' }] })
+					.catch(() => {});
+			}
+
+			if (signal.aborted) return;
+
+			const data = await scan(video, signal);
+			if (data && !signal.aborted && dialog.open) {
+				dialog.close();
+				accept(data, expected);
+			}
+		}
+		catch {
+			if (signal.aborted || !dialog.open) return;
+
+			const reason = video.srcObject
+				? 'Scanner could not start. Refresh Peero or paste the pairing link.'
+				: 'Camera unavailable. Allow camera access or paste the pairing link.';
+			dialog.close();
+			error(reason);
+		}
+	}
+}

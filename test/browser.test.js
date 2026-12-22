@@ -1,0 +1,1030 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, mkdir } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { preview } from 'vite';
+import { chromium } from 'playwright-core';
+import jsQR from 'jsqr';
+import { lanDescription } from '../src/pairing/network.js';
+
+async function readCode(page) {
+	await page.waitForSelector('#enlarge:enabled');
+
+	const { width, pixels } = await page.locator('#qr').evaluate((canvas) => ({
+		width: canvas.width,
+		pixels: Array.from(
+			canvas
+				.getContext('2d')
+				.getImageData(0, 0, canvas.width, canvas.height)
+				.data.filter((_, i) => i % 4 === 0),
+		),
+	}));
+	return jsQR(
+		Uint8ClampedArray.from(pixels.flatMap((n) => [n, n, n, 255])),
+		width,
+		width,
+	).data;
+}
+
+async function scanCode(
+	scanner,
+	source,
+	button,
+	{ nativeMisses = false } = {},
+) {
+	await source.waitForSelector('#enlarge:enabled');
+
+	const qr = await source
+		.locator('#qr')
+		.evaluate((canvas) => canvas.toDataURL());
+	await scanner.evaluate(
+		async ({ url, nativeMisses }) => {
+			window.misses = 0;
+			window.BarcodeDetector = nativeMisses
+				? class {
+					async detect() {
+						window.misses++;
+						return [];
+					}
+				}
+
+				: undefined;
+
+			const image = new Image();
+			image.src = url;
+			await image.decode();
+			navigator.mediaDevices.getUserMedia = async () => {
+				const canvas = document.createElement('canvas');
+				const portrait = window.innerWidth < 500;
+				canvas.width = portrait ? 720 : 1280;
+				canvas.height = portrait ? 1280 : 720;
+
+				const stream = canvas.captureStream(10);
+				const ctx = canvas.getContext('2d');
+				ctx.fillStyle = '#bbb';
+				ctx.fillRect(0, 0, canvas.width, canvas.height);
+				// The former center crop cut off the finder patterns in both orientations.
+				ctx.translate(portrait ? 360 : 272, portrait ? 1000 : 360);
+				ctx.rotate(0.13);
+				ctx.transform(1, 0.04, -0.02, 0.93, 0, 0);
+				ctx.filter = 'blur(0.85px) contrast(75%)';
+				ctx.drawImage(image, -215, -215, 430, 430);
+				return stream;
+			};
+		},
+		{ url: qr, nativeMisses },
+	);
+
+	await scanner.click(button);
+}
+
+async function paste(page, link) {
+	await page.click(/^#1[aA]/.test(new URL(link).hash) ? '#paste-reply' : '#paste');
+	await page.fill('#manual textarea', link);
+	await page.click('#manual button');
+}
+
+let server, browser, url;
+test.before(async () => {
+	server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
+	url = server.resolvedUrls.local[0];
+	browser = await chromium.launch({
+		channel: process.env.BROWSER_CHANNEL || 'msedge',
+	});
+	await mkdir('.test-output', { recursive: true });
+});
+
+test.after(async () => {
+	await browser?.close();
+	await server?.close();
+});
+
+async function pageFor(t, options) {
+	const page = await browser.newPage(options);
+	const errors = [];
+	page.setDefaultTimeout(12000);
+	page.on('pageerror', (err) => errors.push(err.message));
+	t.after(async () => {
+		await page.close();
+		assert.deepEqual(errors, []);
+	});
+
+	return page;
+}
+
+async function pair(t) {
+	const host = await pageFor(t);
+	const guest = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	await host.goto(url);
+	await guest.goto(await readCode(host));
+	await paste(host, await readCode(guest));
+	for (const page of [host, guest]) await page.waitForSelector('#room');
+	return { host, guest };
+}
+
+test('device tabs, scanner geometry and backdrop dismissal', async (t) => {
+	const host = await pageFor(t);
+	await host.goto(url);
+	await host.waitForSelector('#lan-mode');
+	assert.equal(await host.locator('#discovery').isVisible(), false);
+
+	const offer = await readCode(host);
+	assert.ok(await host.locator('#tab-a[aria-selected="true"]').isVisible());
+	assert.ok(await host.locator('#scan-invite').isHidden());
+	await host.click('#tab-b');
+	assert.ok(await host.locator('#scan-invite').isVisible());
+	assert.ok(await host.locator('#qr').isHidden());
+	await host.keyboard.press('ArrowLeft');
+	assert.ok(await host.locator('#tab-a:focus').isVisible());
+	assert.equal(await readCode(host), offer);
+
+	assert.equal(new URL(offer).search, '');
+	assert.match(new URL(offer).hash, /^#1o/);
+	await host.screenshot({ path: '.test-output/home.png', fullPage: true });
+	await host.click('#help');
+	await checkDialogHeader(host);
+	await host.click('#dialog-title');
+	assert.ok(await host.locator('dialog').isVisible());
+	await host.mouse.click(8, 8);
+	await host.waitForSelector('dialog', { state: 'hidden' });
+	await host.evaluate(() => {
+		navigator.mediaDevices.getUserMedia = async () => {
+			const canvas = document.createElement('canvas');
+			const stream = canvas.captureStream(10);
+			window.cameraTrack = stream.getVideoTracks()[0];
+			canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+			return stream;
+		};
+	});
+
+	await host.click('#scan');
+	await host.waitForFunction(
+		() => document.querySelector('video').videoWidth > 0,
+	);
+
+	await checkDialogHeader(host);
+
+	const frame = await host.locator('dialog').boundingBox();
+	const bar = await host.locator('#dialog-bar').boundingBox();
+	const video = await host.locator('#scanner video').boundingBox();
+	const title = await host.locator('#dialog-title').boundingBox();
+	const hint = await host.locator('#scanner p').boundingBox();
+	assert.equal(bar.y - frame.y, 24);
+	assert.equal(video.x - frame.x, 24);
+	assert.equal(video.y - bar.y - bar.height, 16);
+	assert.equal(title.x, video.x);
+	assert.equal(hint.x, video.x);
+
+	const guide = await host.locator('.camera').evaluate((el) => {
+		const style = getComputedStyle(el, '::after');
+		return { width: parseFloat(style.width), height: parseFloat(style.height) };
+	});
+	assert.equal(guide.width, guide.height);
+	assert.ok(
+		guide.width > 0 && guide.width < Math.min(video.width, video.height),
+	);
+
+	assert.equal(hint.y - video.y - video.height, 16);
+	assert.equal(frame.y + frame.height - hint.y - hint.height, 24);
+	await host.mouse.click(8, 8);
+	await host.waitForFunction(() => window.cameraTrack.readyState === 'ended');
+});
+
+test('mobile invite and desktop QR reply', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	await host.goto(url);
+
+	const offer = await readCode(host);
+	await guest.goto(offer);
+
+	const reply = await readCode(guest);
+	await guest.screenshot({ path: '.test-output/mobile.png', fullPage: true });
+	assert.equal(new URL(guest.url()).hash, '');
+	assert.equal(await guest.evaluate(() => document.body.scrollWidth), 375);
+	await host.click('#tab-b');
+	await paste(host, offer);
+	await host.click('#tab-a');
+	await host.waitForSelector('#error');
+	assert.match(new URL(reply).hash, /^#1a/);
+	await scanCode(host, guest, '#scan');
+	for (const page of [host, guest]) await page.waitForSelector('#room');
+	await checkCorner(host, '.chat', '#leave', 'top');
+	await checkCorner(host, '.chat', '#composer .primary', 'bottom');
+});
+
+test('bidirectional messages, links and file downloads', async (t) => {
+	const { host, guest } = await pair(t);
+	for (const [from, to, text] of [
+		[host, guest, 'Hello 🌍 <script>'],
+		[guest, host, 'https://example.org/'],
+	]) {
+		await from.fill('#message', text);
+		await from.click('#composer .primary');
+		await to.getByText(text).waitFor();
+		await from.getByText('You · Delivered').first().waitFor();
+	}
+
+	assert.equal(
+		await host.locator('#feed a').getAttribute('href'),
+		'https://example.org/',
+	);
+
+	const buffer = randomBytes(1300001);
+	await guest.setInputFiles('#files', {
+		name: 'sample.bin',
+		mimeType: 'application/octet-stream',
+		buffer,
+	});
+
+	const download = host.waitForEvent('download');
+	await host.getByRole('link', { name: 'Save file', exact: true }).click();
+	assert.deepEqual(await readFile(await (await download).path()), buffer);
+	await host.evaluate(() => {
+		const transfer = new DataTransfer();
+		transfer.items.add(new File([], 'empty.txt'));
+		document.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer }));
+	});
+
+	await guest.getByRole('link', { name: 'Save file', exact: true }).waitFor();
+});
+
+test('image preview, download and clipboard draft', async (t) => {
+	const { host, guest } = await pair(t);
+	const picture = await host.locator('.brand img').screenshot();
+	await guest.setInputFiles('#files', {
+		name: 'devices.png',
+		mimeType: 'image/png',
+		buffer: picture,
+	});
+
+	for (const [index, page] of [host, guest].entries()) {
+		const image = page.getByRole('button', { name: 'View devices.png' });
+		await image.waitFor();
+		assert.equal(await image.locator('svg').count(), 0);
+		assert.equal(
+			await image.evaluate((el) => getComputedStyle(el).cursor),
+			'zoom-in',
+		);
+
+		await page.waitForFunction(() => {
+			const feed = document.querySelector('#feed');
+			return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 2;
+		});
+
+		await page.screenshot({
+			path: `.test-output/chat${index}.png`,
+			fullPage: true,
+		});
+
+		assert.ok(
+			await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+		);
+
+		await image.click();
+		await page.waitForSelector('#viewer img');
+		await checkDialogHeader(page);
+		assert.ok(
+			await page
+				.locator('dialog')
+				.evaluate((el) => el.scrollWidth === el.clientWidth),
+			'Image preview must fit without horizontal scrolling',
+		);
+
+		if (page === guest) {
+			assert.equal(
+				await page
+					.locator('.chat')
+					.evaluate((el) => getComputedStyle(el).borderRadius),
+				'0px',
+			);
+
+			assert.deepEqual(await page.locator('dialog').boundingBox(), {
+				x: 0,
+				y: 0,
+				...page.viewportSize(),
+			});
+
+			assert.equal(
+				await page
+					.locator('dialog')
+					.evaluate((el) => getComputedStyle(el).borderRadius),
+				'0px',
+			);
+		}
+
+		assert.ok(
+			await page.locator('#viewer img').evaluate((img) => img.naturalWidth > 0),
+		);
+
+		if (index === 0) {
+			const original = page.waitForEvent('download');
+			await page.click('#viewer a');
+			assert.deepEqual(await readFile(await (await original).path()), picture);
+		}
+
+		await page.keyboard.press('Escape');
+		if (page === host) {
+			assert.ok((await page.locator('#feed .actions svg').count()) > 0);
+		}
+	}
+
+	const pasteImage = () => host.evaluate(async () => {
+		const data = new DataTransfer();
+		const blob = await (
+			await fetch(document.querySelector('.thumbnail img').src)
+		).blob();
+		data.items.add(new File([blob], 'pasted.png', { type: 'image/png' }));
+		document
+			.querySelector('#message')
+			.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data }));
+	});
+	await pasteImage();
+	await host.getByRole('button', { name: 'Remove attachment' }).click();
+	assert.equal(await host.locator('#composer .primary').isDisabled(), true);
+	await pasteImage();
+	assert.equal(await guest.getByText('pasted.png').count(), 0);
+	await host.click('#composer .primary');
+	await guest.getByRole('button', { name: 'View pasted.png' }).waitFor();
+});
+
+test('streaming, cancellation, disk errors and unsupported browsers', async (t) => {
+	const { host, guest } = await pair(t);
+	await checkStreaming(host, guest);
+});
+
+test('cancel and confirm disconnect', async (t) => {
+	const { host, guest } = await pair(t);
+	await host.click('#leave');
+	await host.click('#cancel');
+	assert.ok(await host.locator('dialog').isHidden());
+	assert.ok(await host.locator('#room').isVisible());
+	await host.click('#leave');
+	await host.click('#confirm a');
+	await guest.getByText('Disconnected', { exact: true }).waitFor();
+	await host.waitForSelector('#pair');
+});
+
+test('scan invite and reply in both orientations', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	await host.goto(url);
+	await guest.goto(`${url}?lan=1`);
+	await guest.waitForSelector('#lan-mode');
+	await host.click('#tab-b');
+	await scanCode(host, guest, '#scan-invite');
+	await host.waitForSelector('#guest');
+	assert.ok(await host.locator('#tab-b[aria-selected="true"]').isVisible());
+	assert.ok(await host.locator('#tab-a').isDisabled());
+	assert.ok(await host.locator('#paste-reply').isHidden());
+	await host.waitForSelector('#lan-mode');
+	await host.waitForSelector('#start-checks:enabled');
+	await host.waitForSelector('#scan-invite', { state: 'hidden' });
+	await scanCode(guest, host, '#scan');
+	await host.waitForSelector('#room');
+	await guest.waitForSelector('#room');
+	await host.close();
+	await guest
+		.getByText('Disconnected', { exact: true })
+		.waitFor({ timeout: 22000 });
+});
+
+for (const timing of ['manual', 'automatic', 'delayed scan']) {
+	test(`Device B initiates reverse pairing (${timing})`, async (t) => {
+		const phone = await pageFor(t, { viewport: { width: 375, height: 812 } });
+		await checkReversePairing(phone, await pageFor(t), url, timing);
+	});
+}
+
+test('tunnel mode and connection diagnostics', async (t) => {
+	await checkTunnelFailure(await pageFor(t), url);
+});
+
+async function checkDialogHeader(page) {
+	const title = await page.locator('#dialog-title').boundingBox();
+	const close = await page
+		.getByRole('button', { name: 'Close', exact: true })
+		.boundingBox();
+	assert.ok(close.width >= 44 && close.height === close.width);
+	assert.ok(
+		Math.abs(title.y + title.height / 2 - close.y - close.height / 2) < 1,
+	);
+
+	assert.ok(title.x + title.width <= close.x);
+
+	const dialog = await page.locator('dialog').boundingBox();
+	assert.ok(close.x + close.width <= dialog.x + dialog.width);
+	assert.ok(close.y >= dialog.y);
+}
+
+async function checkCorner(page, outer, inner, edge) {
+	const offsets = await page.evaluate(
+		([outer, inner, edge]) => {
+			const surface = document.querySelector(outer);
+			const control = document.querySelector(inner);
+			const a = surface.getBoundingClientRect();
+			const b = control.getBoundingClientRect();
+			const radius = getComputedStyle(control).borderTopRightRadius;
+			const inset =
+				parseFloat(getComputedStyle(surface).borderTopRightRadius)
+				- (radius === '50%' ? b.width / 2 : parseFloat(radius));
+			return [a.right - b.right - inset, Math.abs(a[edge] - b[edge]) - inset];
+		},
+		[outer, inner, edge],
+	);
+	assert.deepEqual(offsets, [0, 0]);
+}
+
+async function checkReversePairing(initiator, answerer, url, timing) {
+	await initiator.addInitScript(() => {
+		// Simulate an initiator which cannot start connectivity checks from the reply.
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			async setRemoteDescription(description) {
+				const sdp = description.sdp
+					.split('\r\n')
+					.filter(
+						(line) => !line.startsWith('a=candidate:')
+							&& line !== 'a=end-of-candidates',
+					)
+					.join('\r\n');
+				return super.setRemoteDescription({ ...description, sdp });
+			}
+		};
+	});
+
+	await answerer.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor(config) {
+				super(config);
+				window.currentPeer = this;
+			}
+		};
+	});
+
+	await initiator.goto(`${url}?lan=1`);
+	await answerer.goto(url);
+
+	const invite = await readCode(initiator);
+	assert.match(new URL(invite).hash, /^#1o[\w-]{22}[\w-]+$/);
+	await answerer.goto(invite);
+
+	const reply = await readCode(answerer);
+	assert.match(new URL(reply).hash, /^#1a[\w-]{22}[\w-]+$/);
+	assert.equal(
+		await answerer.evaluate(() => window.currentPeer.remoteDescription.sdp.includes('a=candidate:')),
+		false,
+	);
+
+	if (timing === 'delayed scan') {
+		await answerer.waitForSelector('#start-checks:disabled');
+		await answerer.waitForFunction(() => window.currentPeer.remoteDescription.sdp.includes('a=candidate:'));
+	}
+
+	await paste(initiator, reply);
+	if (timing === 'manual') {
+		await initiator.getByText('Connecting…', { exact: true }).waitFor();
+		await answerer.click('#start-checks');
+	}
+
+	await answerer.waitForSelector('#room');
+	await initiator.waitForSelector('#room');
+	await initiator.close();
+}
+
+test('compact fragments preserve the session, fingerprint and reply SDP in existing tabs', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	for (const page of [host, guest]) {
+		await page.addInitScript(() => {
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor(config) {
+					super(config);
+					window.currentPeer = this;
+				}
+
+				setRemoteDescription(description) {
+					window.receivedSdp = description.sdp;
+					return super.setRemoteDescription(description);
+				}
+			};
+		});
+
+		await page.goto(url);
+	}
+
+	let session;
+	for (const [sender, receiver] of [[host, guest], [guest, host]]) {
+		const { hash, search } = new URL(await readCode(sender));
+		assert.equal(search, '');
+
+		const id = hash.slice(3, 25);
+		session ??= id;
+		assert.equal(id, session);
+		assert.equal(Buffer.from(id, 'base64url').length, 16);
+
+		const payload = Buffer.from(hash.slice(25), 'base64url');
+		const local = await sender.evaluate(() => window.currentPeer.localDescription.toJSON());
+		const fingerprint = local.sdp.match(/a=fingerprint:sha-256 ([\dA-F:]+)/)[1];
+		assert.equal(payload[0], 32);
+		assert.equal(payload.subarray(1, 33).toString('hex'), fingerprint.replaceAll(':', '').toLowerCase());
+		await receiver.evaluate((fragment) => {
+			location.hash = fragment;
+		}, hash);
+
+		await receiver.waitForFunction(() => !!window.receivedSdp);
+		assert.equal(new URL(receiver.url()).hash, '');
+		if (receiver === guest) {
+			await guest.waitForSelector('#guest');
+		}
+		else {
+			assert.ok(await host.evaluate((sdp) => window.receivedSdp === sdp, lanDescription(local).sdp));
+		}
+	}
+
+	await host.waitForSelector('#room');
+	await guest.waitForSelector('#room');
+});
+
+test('opening a different-network invite requires a local STUN choice', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+
+	const invite = new URL(await readCode(host));
+	invite.hash = invite.hash.replace(/^#1o/, '#1O');
+	await guest.goto(invite.href);
+	await guest.waitForSelector('#stun-url');
+	assert.equal(await guest.inputValue('#stun-url'), '');
+	await guest.click('#close');
+	await guest.waitForSelector('#lan-mode');
+	assert.match(new URL(await readCode(guest)).hash, /^#1o/);
+});
+
+async function checkTunnelFailure(page, url) {
+	await page.route(
+		(candidate) => candidate.origin === new URL(url).origin && candidate.pathname === '/',
+		async (route) => {
+			const response = await route.fetch();
+			const body = (await response.text()).replace(
+				'<head>',
+				'<head><meta name="peero-origin" content="https://test.trycloudflare.com/">',
+			);
+			await route.fulfill({ response, body });
+		},
+	);
+
+	await page.addInitScript(() => {
+		// Verify the configuration without contacting an external server in tests.
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor(config) {
+				super({ iceServers: [] });
+				window.servers = config.iceServers;
+				window.connection = this;
+			}
+		};
+	});
+
+	await page.goto(url);
+	await page.waitForSelector('#lan-mode');
+	assert.deepEqual(await page.evaluate(() => window.servers), []);
+
+	const localInvite = await readCode(page);
+	await page.click('#switch-mode');
+	await page.click('#close');
+	assert.equal(await readCode(page), localInvite);
+	await page.click('#switch-mode');
+	for (const invalid of ['turn:relay.example', 'stun:user@host.example', 'stun:host.example:65536', 'https://host.example']) {
+		await page.fill('#stun-url', invalid);
+		await page.click('#stun button');
+		assert.ok(await page.locator('#stun-url').evaluate((input) => !input.validity.valid));
+		assert.deepEqual(await page.evaluate(() => window.servers), []);
+	}
+
+	await page.fill('#stun-url', 'stun:a.example:3478');
+	await page.click('#stun button');
+	await page.waitForSelector('#discovery');
+	assert.deepEqual(await page.evaluate(() => window.servers), [
+		{ urls: 'stun:a.example:3478' },
+	]);
+
+	const invite = await readCode(page);
+	assert.match(new URL(invite).hash, /^#1O/);
+	assert.ok(!invite.includes('a.example'));
+	await page.click('#local-only');
+	await page.waitForSelector('#lan-mode');
+	assert.deepEqual(await page.evaluate(() => window.servers), []);
+	await page.goto(url);
+	await page.click('#tab-b');
+	await paste(page, invite);
+	await page.waitForSelector('#stun-url');
+	assert.deepEqual(await page.evaluate(() => window.servers), []);
+	await page.fill('#stun-url', 'stun:b.example');
+	await page.click('#stun button');
+	await page.waitForSelector('#guest');
+	assert.match(new URL(await readCode(page)).hash, /^#1A/);
+	assert.deepEqual(await page.evaluate(() => window.servers), [
+		{ urls: 'stun:b.example' },
+	]);
+
+	await page.waitForSelector('#enlarge:enabled');
+	await page.evaluate(() => {
+		Object.defineProperty(window.connection, 'connectionState', {
+			value: 'failed',
+		});
+
+		window.connection.dispatchEvent(new Event('connectionstatechange'));
+	});
+
+	await page
+		.getByText('The first device did not connect.', { exact: false })
+		.waitFor();
+
+	assert.match(
+		await page.locator('#error').innerText(),
+		/This device: .*Other device:/,
+	);
+}
+
+async function checkStreaming(sender, receiver) {
+	// Substitute only the native picker. Chromium writes to real origin-private files.
+	await receiver.evaluate(() => {
+		window.showSaveFilePicker = async ({ suggestedName }) => {
+			const root = await navigator.storage.getDirectory();
+			return root.getFileHandle(suggestedName, { create: true });
+		};
+	});
+
+	await sender.evaluate(() => {
+		const block = new Uint8Array(1024 * 1024);
+		for (let i = 0; i < block.length; i++) block[i] = i % 251;
+
+		const transfer = new DataTransfer();
+		transfer.items.add(new File(Array(50).fill(block), 'decline.bin'));
+		transfer.items.add(new File(Array(51).fill(block), 'cancel.bin'));
+		transfer.items.add(
+			new File([...Array(101).fill(block), 'end'], 'large.bin'),
+		);
+
+		document.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer }));
+	});
+
+	await receiver.getByText('Peer · Incoming file').waitFor();
+	await sender.fill('#message', 'Still here');
+	await sender.click('#composer .primary');
+	await receiver.getByText('Still here').waitFor();
+	await receiver.getByRole('button', { name: 'Decline' }).click();
+	await sender.getByText('You · Declined').waitFor();
+
+	const accept = receiver.getByRole('button', { name: 'Accept & save' });
+	await accept.click();
+	await receiver.locator('progress').waitFor();
+	await receiver.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await sender.getByText('You · Canceled by peer').waitFor();
+	await accept.click();
+	await sender.getByText('You · Saved by peer').waitFor({ timeout: 90000 });
+	assert.equal(
+		await receiver.evaluate(async () => {
+			const root = await navigator.storage.getDirectory();
+			const file = await (await root.getFileHandle('large.bin')).getFile();
+			const block = 1024 * 1024;
+			if (file.size !== 101 * block + 3) return false;
+
+			for (let i = 0; i < 101; i++) {
+				const bytes = new Uint8Array(
+					await file.slice(i * block, (i + 1) * block).arrayBuffer(),
+				);
+				for (let j = 0; j < bytes.length; j++) {
+					if (bytes[j] !== j % 251) return false;
+				}
+			}
+
+			return (await file.slice(-3).text()) === 'end';
+		}),
+		true,
+	);
+
+	await receiver.evaluate(() => {
+		window.showSaveFilePicker = async () => ({
+			createWritable: async () => ({
+				write: async () => {
+					throw new Error('Disk full');
+				},
+				abort: async () => {},
+			}),
+		});
+	});
+
+	const offer = () => sender.evaluate(() => {
+		const transfer = new DataTransfer();
+		transfer.items.add(
+			new File([new Uint8Array(50 * 1024 * 1024)], 'retry.bin'),
+		);
+
+		document.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer }));
+	});
+	await offer();
+	await accept.click();
+	await sender.getByText('You · Peer could not save file').waitFor();
+	await offer();
+	await accept.waitFor();
+	await sender.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await receiver.getByText('Peer · Canceled by peer').waitFor();
+	await receiver.evaluate(() => {
+		window.showSaveFilePicker = undefined;
+	});
+
+	await offer();
+	await sender
+		.getByText('You · Receiver needs Chrome or Edge with direct saving')
+		.waitFor();
+}
+
+test('late camera permission cannot replace the reopened scanner', async (t) => {
+	const page = await pageFor(t);
+	await page.goto(url);
+	await page.evaluate(() => {
+		window.requests = [];
+		navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => window.requests.push(resolve));
+		window.grant = (index) => {
+			const canvas = document.createElement('canvas');
+			const stream = canvas.captureStream(10);
+			canvas.getContext('2d').fillRect(0, 0, 300, 150);
+			window.requests[index](stream);
+			return stream.getVideoTracks()[0];
+		};
+	});
+
+	await page.click('#scan');
+	await page.click('#close');
+	await page.click('#tab-b');
+	await page.click('#scan-invite');
+	await page.evaluate(() => {
+		window.currentTrack = window.grant(1);
+	});
+
+	await page.waitForFunction(
+		() => document.querySelector('video').videoWidth > 0,
+	);
+
+	await page.evaluate(() => {
+		window.lateTrack = window.grant(0);
+	});
+
+	await page.waitForFunction(() => window.lateTrack.readyState === 'ended');
+	assert.equal(await page.evaluate(() => window.currentTrack.readyState), 'live');
+	await page.click('#close');
+	await page.waitForFunction(() => window.currentTrack.readyState === 'ended');
+});
+
+test('native detection skips the decoder and fits a landscape phone', async (t) => {
+	const page = await pageFor(t, {
+		viewport: { width: 812, height: 375 },
+		hasTouch: true,
+		isMobile: true,
+	});
+	const source = await pageFor(t);
+	await source.goto(url);
+
+	const invite = await readCode(source);
+	const requests = [];
+	page.on('request', (r) => requests.push(r.url()));
+	await page.goto(url);
+	await page.evaluate((link) => {
+		const result = Promise.withResolvers();
+		window.finishScan = () => result.resolve([{ rawValue: link }]);
+		window.BarcodeDetector = class {
+			detect() {
+				return result.promise;
+			}
+		};
+
+		navigator.mediaDevices.getUserMedia = async () => {
+			const canvas = document.createElement('canvas');
+			canvas.width = 1280;
+			canvas.height = 720;
+
+			const stream = canvas.captureStream(10);
+			canvas.getContext('2d').fillRect(0, 0, 1280, 720);
+			return stream;
+		};
+	}, invite);
+
+	await page.click('#tab-b');
+	await page.click('#scan-invite');
+	await page.waitForFunction(
+		() => document.querySelector('video').videoWidth > 0,
+	);
+
+	assert.deepEqual(await page.locator('dialog').boundingBox(), {
+		x: 0,
+		y: 0,
+		...page.viewportSize(),
+	});
+
+	assert.ok(
+		await page
+			.locator('#scanner')
+			.evaluate(
+				(el) => el.scrollWidth === el.clientWidth
+					&& el.scrollHeight === el.clientHeight,
+			),
+	);
+
+	await page.evaluate(() => window.finishScan());
+	await page.waitForSelector('#guest');
+	assert.ok(!requests.some((r) => r.includes('/decoder-')));
+});
+
+test('wrong pasted link types leave both pairing roles intact', async (t) => {
+	const page = await pageFor(t),
+		other = await pageFor(t);
+	await page.goto(url);
+	await other.goto(url);
+
+	const original = await readCode(page);
+	const invite = await readCode(other);
+	await page.click('#paste-reply');
+	await page.fill('#manual textarea', invite);
+	await page.click('#manual button');
+	await page.waitForSelector('#error');
+	assert.equal(await readCode(page), original);
+	await other.goto(original);
+
+	const reply = await readCode(other);
+	await page.click('#tab-b');
+	await page.click('#paste');
+	assert.equal(await page.inputValue('#manual textarea'), '');
+	await page.fill('#manual textarea', reply);
+	await page.click('#manual button');
+	await page
+		.getByText('Use the invite from Device A.', { exact: false })
+		.waitFor();
+
+	await page.click('#tab-a');
+	await paste(page, reply);
+	await page.waitForSelector('#room');
+});
+
+test('a full session preserves the unsent draft and attachment', async (t) => {
+	const { host } = await pair(t);
+	await host.evaluate(async () => {
+		const form = document.querySelector('#composer'),
+			input = document.querySelector('#message');
+		for (let i = 0; i < 999; i++) {
+			input.value = 'message';
+			form.requestSubmit();
+		}
+
+		const data = new DataTransfer();
+		data.items.add(
+			new File(
+				[
+					await new Promise((resolve) => document.querySelector('#qr').toBlob(resolve)),
+				],
+				'draft.png',
+				{
+					type: 'image/png',
+				},
+			),
+		);
+
+		input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data }));
+		input.value = 'keep both';
+		form.requestSubmit();
+	});
+
+	await host.getByText('Session full.', { exact: false }).waitFor();
+	assert.equal(await host.inputValue('#message'), 'keep both');
+	assert.ok(await host.locator('#draft').isVisible());
+	await host.getByRole('button', { name: 'Remove attachment' }).click();
+	await host.click('#composer .primary');
+	await host.fill('#message', 'last draft');
+	await host.click('#composer .primary');
+	assert.equal(await host.inputValue('#message'), 'last draft');
+});
+
+async function dropFiles(page, files) {
+	await page.evaluate((entries) => {
+		const data = new DataTransfer();
+		for (const [name, size] of entries) {
+			data.items.add(new File([new Uint8Array(size)], name));
+		}
+
+		document.dispatchEvent(new DragEvent('drop', { dataTransfer: data }));
+	}, files);
+}
+
+const MiB = 1024 ** 2;
+test('disconnect during finalization preserves a successful local save', async (t) => {
+	const { host, guest } = await pair(t);
+	await guest.evaluate(() => {
+		window.showSaveFilePicker = async () => {
+			const root = await navigator.storage.getDirectory();
+			window.handle = await root.getFileHandle('final.bin', { create: true });
+			return {
+				createWritable: async () => {
+					const writer = await window.handle.createWritable();
+					return {
+						write: (part) => writer.write(part),
+						abort: () => writer.abort(),
+						close: async () => {
+							await writer.close();
+							await new Promise((resolve) => (window.finishSave = resolve));
+						},
+					};
+				},
+			};
+		};
+	});
+
+	await dropFiles(host, [['final.bin', 50 * MiB]]);
+	await guest.getByText('Accept & save').click();
+	await guest.waitForFunction(() => !!window.finishSave, null, {
+		timeout: 60000,
+	});
+
+	await host.close();
+	await guest.waitForSelector('.offline');
+	await guest.evaluate(() => window.finishSave());
+	await guest.getByText('Saved to disk', { exact: false }).waitFor();
+	assert.equal(
+		await guest.evaluate(async () => (await window.handle.getFile()).size),
+		50 * MiB,
+	);
+});
+
+test('only bytes above the cumulative receive budget require approval', async (t) => {
+	const { host, guest } = await pair(t);
+	await dropFiles(host, [
+		['a', 40 * MiB],
+		['b', 40 * MiB],
+		['c', 20 * MiB],
+		['d', 1],
+	]);
+
+	await guest.getByText('Accept & save').waitFor({ timeout: 60000 });
+	assert.equal(await guest.getByText('Save file', { exact: true }).count(), 3);
+	await guest.getByText('Decline', { exact: true }).click();
+	await host.getByText('You · Declined').waitFor();
+});
+
+test('simultaneous file transfers deliver the correct bytes both ways', async (t) => {
+	const { host, guest } = await pair(t);
+	const send = async (from, to, name) => {
+		const buffer = randomBytes(2 * MiB + 17);
+		await from.setInputFiles('#files', {
+			name,
+			mimeType: 'application/octet-stream',
+			buffer,
+		});
+
+		const download = to.waitForEvent('download');
+		await to.getByText('Save file', { exact: true }).click();
+		assert.deepEqual(await readFile(await (await download).path()), buffer);
+	};
+
+	await Promise.all([
+		send(host, guest, 'out.bin'),
+		send(guest, host, 'in.bin'),
+	]);
+});
+
+test('repeated native misses fall back to the bundled QR reader', async (t) => {
+	const scanner = await pageFor(t),
+		source = await pageFor(t);
+	await source.goto(url);
+	await scanner.goto(url);
+	await scanner.click('#tab-b');
+	await scanCode(scanner, source, '#scan-invite', { nativeMisses: true });
+	await scanner.waitForSelector('#guest');
+	assert.ok(await scanner.evaluate(() => window.misses >= 3));
+});
+
+test('a valid invite restores pairing after an invalid fragment in the same tab', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.goto(`${url}#invalid`);
+	await guest.waitForSelector('#error');
+	await guest.goto(await readCode(host));
+	await guest.waitForSelector('#guest');
+	assert.ok(await guest.locator('#error').isHidden());
+	await paste(host, await readCode(guest));
+	await host.waitForSelector('#room');
+	await guest.waitForSelector('#room');
+});
+
+test('reject a reply with the wrong network mode and keep the original session usable', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.goto(await readCode(host));
+
+	const reply = await readCode(guest);
+	await paste(host, reply.replace('#1a', '#1A'));
+	await host.waitForSelector('#error');
+	assert.ok(await host.locator('#scan').isEnabled());
+	await paste(host, reply);
+	await host.waitForSelector('#room');
+	await guest.waitForSelector('#room');
+});

@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8">
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+		>
+		<meta name="theme-color" content="#f8f7ff">
+		<meta name="referrer" content="no-referrer">
+		<link rel="icon" href="./mark.svg">
+		<title>Peero · Direct sharing</title>
+		<script type="module" src="./src/main.js"></script>
+	</head>
+	<body>
+		<header>
+			<a class="brand" href="./">
+				<img
+					src="./mark.svg"
+					width="40"
+					alt=""
+				>
+				Peero
+			</a>
+			<button class="outline" id="help">
+				<i data-lucide="circle-help"></i>How it works
+			</button>
+		</header>
+		<main>
+			<section id="pair">
+				<h1 id="title">Connect a device</h1>
+				<p id="subtitle">
+					Share files, text and links directly between two devices.
+				</p>
+
+				<div class="card pairing">
+					<div role="tablist" aria-label="This device">
+						<button
+							id="tab-a"
+							role="tab"
+							aria-selected="true"
+							aria-controls="panel-a"
+						>
+							Device A<small>Show invite</small>
+						</button>
+						<button
+							id="tab-b"
+							role="tab"
+							aria-selected="false"
+							aria-controls="panel-b"
+							tabindex="-1"
+						>
+							Device B<small>Scan invite</small>
+						</button>
+					</div>
+					<div
+						id="panel-a"
+						role="tabpanel"
+						aria-labelledby="tab-a"
+					>
+						<section class="device code">
+							<p id="code-hint">On the other device, choose Device B and scan this invite.</p>
+							<button
+								id="enlarge"
+								aria-label="Enlarge QR code"
+								disabled
+							>
+								<canvas id="qr"></canvas>
+							</button>
+							<button
+								class="primary"
+								id="scan"
+								disabled
+							>
+								<i data-lucide="scan-line"></i>Scan reply code
+							</button>
+							<div class="link-actions">
+								<button id="copy" disabled>
+									<i data-lucide="copy"></i><span>Copy invite</span>
+								</button>
+								<button id="paste-reply">
+									<i data-lucide="clipboard-paste"></i>Paste reply
+								</button>
+							</div>
+						</section>
+					</div>
+					<div
+						id="panel-b"
+						role="tabpanel"
+						aria-labelledby="tab-b"
+						hidden
+					>
+						<section class="device" id="join">
+							<p>Scan the invite on Device A to join.</p>
+							<div class="instructions">
+								<img
+									class="art"
+									src="./src/assets/pair.svg"
+									alt=""
+								>
+								<p>
+									Once you scan the invite, a reply code will appear here. Scan it
+									with Device A to finish connecting.
+								</p>
+							</div>
+							<button id="scan-invite" class="primary">
+								<i data-lucide="qr-code"></i>Scan invite code
+							</button>
+							<button id="paste">
+								<i data-lucide="clipboard-paste"></i>Paste invite link
+							</button>
+						</section>
+						<section
+							class="device"
+							id="guest"
+							hidden
+						>
+							<div id="lan-connect" hidden>
+								<p>
+									Device B also checks the connection automatically after five
+									seconds. You can start sooner.
+								</p>
+								<button class="primary" id="start-checks">
+									Connect from here
+								</button>
+							</div>
+							<a class="action" href="./"><i data-lucide="rotate-ccw"></i>Start over</a>
+						</section>
+					</div>
+				</div>
+				<div class="network">
+					<p id="lan-mode" hidden>Use the same local network.</p>
+					<p id="discovery" hidden>Using your STUN server for direct pairing.</p>
+					<button id="switch-mode" hidden>Different networks?</button>
+					<a
+						id="local-only"
+						href="./"
+						hidden
+					>Use local network only</a>
+				</div>
+				<div class="privacy">
+					<i data-lucide="shield-check"></i>Encrypted connection <b>·</b> No
+					cloud storage
+				</div>
+			</section>
+			<section id="room" hidden>
+				<div class="card chat">
+					<div class="row">
+						<div class="peer">
+							<span class="peer-icon"><i data-lucide="monitor-smartphone"></i></span>
+							<div>
+								<strong id="status" role="status">Connected</strong><small><i data-lucide="lock-keyhole"></i>End-to-end encrypted</small>
+							</div>
+						</div>
+						<button class="outline" id="leave">
+							<i data-lucide="unplug"></i><span>Disconnect</span>
+						</button>
+					</div>
+					<div id="feed" role="log">
+						<div id="empty">
+							<i data-lucide="folder-up"></i>
+							<h2>Ready to share</h2>
+							<p>Choose a file or send a message below.</p>
+						</div>
+					</div>
+					<button
+						id="latest"
+						class="outline"
+						hidden
+					>
+						<i data-lucide="arrow-down"></i>Latest
+					</button>
+					<div id="draft" hidden></div>
+					<form id="composer">
+						<input
+							type="file"
+							id="files"
+							multiple
+							hidden
+						>
+						<button
+							type="button"
+							id="attach"
+							aria-label="Choose files"
+							title="Choose files"
+						>
+							<i data-lucide="paperclip"></i>
+						</button>
+						<textarea
+							id="message"
+							rows="1"
+							aria-label="Message"
+							maxlength="4000"
+							placeholder="Message or link…"
+						></textarea>
+						<button
+							class="primary"
+							aria-label="Send"
+							title="Send message"
+							disabled
+						>
+							<i data-lucide="send"></i>
+						</button>
+					</form>
+				</div>
+				<p>
+					<i data-lucide="clock-3"></i> Save files before leaving. This chat
+					clears on refresh.
+				</p>
+			</section>
+			<p
+				id="error"
+				role="alert"
+				hidden
+			></p>
+			<a id="retry-mode" hidden></a>
+		</main>
+		<div id="drop-zone"><i data-lucide="folder-up"></i>Drop files to send</div>
+		<dialog closedby="any" aria-labelledby="dialog-title">
+			<div id="dialog-bar">
+				<h2 id="dialog-title"></h2>
+				<button id="close" aria-label="Close"><i data-lucide="x"></i></button>
+			</div>
+			<section id="info" data-title="How Peero works">
+				<ol>
+					<li>
+						<strong>Start on Device A</strong>
+						<p>
+							Use the same local network, or choose
+							<b>Different networks?</b> before sharing the invite. For different
+							networks, enter a trusted STUN server on each device.
+						</p>
+					</li>
+					<li>
+						<strong>Scan the invite</strong>
+						<p>
+							On the second device, select the <b>Device B</b> tab, then
+							<b>Scan invite code</b>. Point the camera at Device A.
+						</p>
+					</li>
+					<li>
+						<strong>Scan the reply</strong>
+						<p>
+							Back on Device A, select <b>Scan reply code</b>. Keep both tabs
+							open and awake during transfers.
+						</p>
+					</li>
+				</ol>
+				<details>
+					<summary>Can I pair without a camera?</summary>
+					<p>
+						Share the invite link privately. Open it on Device B and send the
+						reply link back. On Device A, choose
+						<b>Paste reply</b> and paste the reply.
+					</p>
+				</details>
+				<details>
+					<summary>Why won&apos;t my devices connect?</summary>
+					<p>
+						Tap either code to enlarge it. Guest networks, VPNs and firewalls
+						can block direct connections.
+					</p>
+				</details>
+				<details>
+					<summary>How are my files handled?</summary>
+					<p>
+						Only pair with someone you trust. WebRTC encrypts transfers between
+						browsers. Smaller files use up to 100 MiB of memory per session.
+					</p>
+					<p>
+						For files of 50 MiB or more, or when a transfer would exceed the 100
+						MiB memory limit, Peero asks you to save directly to disk. Use
+						desktop Chrome or Edge to receive these files.
+					</p>
+				</details>
+			</section>
+			<section id="scanner" hidden>
+				<div class="camera">
+					<video
+						muted
+						playsinline
+						autoplay
+					></video>
+				</div>
+				<p>
+					Hold the QR code inside the frame. Tap the code on the other device to
+					enlarge it.
+				</p>
+			</section>
+			<form
+				id="stun"
+				data-title="Custom STUN server"
+				hidden
+			>
+				<p>STUN helps devices on different networks find a direct path.
+					The server sees your public IP address. It never relays your files.</p>
+				<label for="stun-url">STUN server for this device</label>
+				<input
+					id="stun-url"
+					placeholder="stun:host.example:3478"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					maxlength="280"
+					required
+				>
+				<p>Each device chooses its own server. Peero won’t save the address
+					or include it in the invite. Some networks block direct connections.</p>
+				<button class="primary">Use server</button>
+			</form>
+			<form id="manual" hidden>
+				<p>Use an invite to join or a reply to finish pairing.</p>
+				<textarea
+					required
+					aria-label="Pairing link"
+					placeholder="Paste link here"
+					spellcheck="false"
+					rows="3"
+				></textarea>
+				<button class="primary">
+					Continue<i data-lucide="arrow-right"></i>
+				</button>
+			</form>
+			<section
+				id="viewer"
+				data-title="Image preview"
+				hidden
+			>
+				<img alt="">
+				<div>
+					<strong></strong>
+					<a class="action"><i data-lucide="download"></i>Download original</a>
+				</div>
+			</section>
+			<img
+				id="large"
+				hidden
+				alt="Pairing QR code"
+				data-title="Pairing QR code"
+			>
+			<section
+				id="confirm"
+				data-title="End this session?"
+				hidden
+			>
+				<p>Unsaved files and messages will be lost on this device.</p>
+				<div>
+					<button id="cancel" class="outline">Cancel</button>
+					<a class="action" href="./">End session</a>
+				</div>
+			</section>
+		</dialog>
+		<div
+			id="toast"
+			role="status"
+			hidden
+		></div>
+		<noscript>Peero requires JavaScript.</noscript>
+	</body>
+</html>

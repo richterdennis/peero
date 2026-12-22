@@ -1,0 +1,177 @@
+import { collectChecks, connectionError } from './network.js';
+import { dialog, show, preview } from '../ui/dialog.js';
+import { share } from '../chat/share.js';
+
+const $ = (selector) => document.querySelector(selector);
+
+export function watch(connection, attempt, { notify, copy, error }) {
+	let channel, timeout, disconnectTimer, sampling, reverseTimer;
+	let finished = false;
+	const checks = {};
+	const sample = () => collectChecks(connection, checks).catch(() => {});
+
+	function startTimeout() {
+		if (finished) return;
+
+		clearTimeout(timeout);
+		timeout = setTimeout(close, 30000);
+	}
+
+	function enableReverseChecks(startChecks) {
+		const button = $('#start-checks');
+		$('#lan-connect').hidden = false;
+		button.disabled = false;
+		button.textContent = 'Connect from here';
+
+		async function run() {
+			if (finished || button.disabled || !$('#room').hidden) return;
+
+			clearTimeout(reverseTimer);
+			button.disabled = true;
+			button.textContent = 'Checking connection…';
+			try {
+				await startChecks();
+			}
+			catch {
+				if ($('#room').hidden) close();
+			}
+		}
+
+		// Device B cannot tell when A scans the reply. Give A a head start,
+		// then check both ways without starting a countdown on the visible QR.
+		button.onclick = run;
+		reverseTimer = setTimeout(run, 5000);
+	}
+
+	function stopWatching() {
+		finished = true;
+		clearTimeout(reverseTimer);
+		clearTimeout(timeout);
+		clearInterval(sampling);
+		clearTimeout(disconnectTimer);
+		window.removeEventListener('pagehide', leave);
+	}
+
+	function dispose() {
+		stopWatching();
+		connection.close();
+	}
+
+	connection.oniceconnectionstatechange = () => {
+		if (finished) return;
+
+		if (
+			connection.iceConnectionState === 'checking'
+			&& !sampling
+			&& $('#room').hidden
+		) {
+			sampling = setInterval(sample, 1000);
+		}
+
+		if (['connected', 'completed'].includes(connection.iceConnectionState)) {
+			checks.reached = true;
+		}
+	};
+
+	function leave() {
+		if (channel?.readyState === 'open') {
+			channel.send(JSON.stringify({ type: 'leave' }));
+		}
+
+		channel?.close();
+	}
+
+	async function close() {
+		if (finished) return;
+
+		stopWatching();
+
+		if ($('#room').hidden) {
+			dialog.close();
+			$('#pair').hidden = true;
+			await sample();
+			if (connection.signalingState === 'closed') return;
+
+			error(
+				connectionError(connection, checks, attempt.description, attempt.offer),
+			);
+
+			$('#retry-mode').hidden = checks.reached === true;
+			$('#retry-mode').href = attempt.lan ? '?lan=0' : '?lan=1';
+			$('#retry-mode').textContent = attempt.lan
+				? 'Try a custom STUN server'
+				: 'Try a new LAN-only invite';
+		}
+		else {
+			$('#status').textContent = 'Disconnected';
+			$('#room').classList.add('offline');
+			$('#leave span').textContent = 'Start over';
+			$('#composer').hidden = true;
+		}
+
+		connection.close();
+	}
+
+	connection.onconnectionstatechange = () => {
+		if (finished) return;
+
+		if (connection.connectionState === 'failed') close();
+		if (connection.connectionState === 'disconnected' && !$('#room').hidden) {
+			clearTimeout(disconnectTimer);
+			$('#status').textContent = 'Reconnecting…';
+			disconnectTimer = setTimeout(close, 10000);
+		}
+
+		if (connection.connectionState === 'connected') {
+			clearTimeout(disconnectTimer);
+			$('#status').textContent = 'Connected';
+		}
+	};
+
+	function open() {
+		if (finished) return;
+
+		clearTimeout(reverseTimer);
+		clearInterval(sampling);
+		window.addEventListener('pagehide', leave, { once: true });
+		clearTimeout(timeout);
+		dialog.close();
+
+		$('#error').hidden = $('#pair').hidden = true;
+		$('#room').hidden = false;
+		$('.brand').onclick = (event) => {
+			event.preventDefault();
+			show('#confirm');
+		};
+
+		$('#confirm a').onclick = (event) => {
+			event.preventDefault();
+			leave();
+
+			const target = event.currentTarget.href;
+			setTimeout(() => location.replace(target), 200);
+		};
+
+		share(channel, notify, copy, preview);
+	}
+
+	function attach(dataChannel) {
+		channel = dataChannel;
+		channel.onclose = close;
+		if (channel.readyState === 'open') open();
+		else channel.onopen = open;
+	}
+
+	connection.addEventListener('signalingstatechange', () => {
+		if (
+			connection.signalingState === 'stable'
+			&& connection.remoteDescription?.type === 'answer'
+			&& !finished
+			&& $('#room').hidden
+		) {
+			startTimeout();
+		}
+	});
+
+	return { attach, dispose, enableReverseChecks };
+}

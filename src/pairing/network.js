@@ -1,0 +1,130 @@
+const privateIPv4 = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
+
+function kind(address) {
+	if (address.endsWith('.local')) return 'mDNS';
+	if (privateIPv4.test(address)) return 'LAN IPv4';
+	return address.includes(':') ? 'IPv6' : 'other IPv4';
+}
+
+function candidate(line) {
+	const [, , protocol, , address, , , type] = line.split(' ');
+	return { protocol: protocol.toLowerCase(), type, address };
+}
+
+// Keep the browser's own credentials and ports. Only narrow the routes we
+// advertise to the other browser, never invent a candidate or IP address.
+export function lanDescription({ type, sdp }) {
+	let found = false;
+	const lines = sdp.split('\r\n').filter((line) => {
+		if (!line.startsWith('a=candidate:')) return true;
+
+		const c = candidate(line);
+		if (c.protocol !== 'udp' || c.type !== 'host') return false;
+		if (!['LAN IPv4', 'mDNS'].includes(kind(c.address))) return false;
+
+		found = true;
+		return true;
+	});
+
+	if (!found) throw new Error('No local network address available.');
+
+	return { type, sdp: lines.join('\r\n') };
+}
+
+function routes(description) {
+	const lines = description?.sdp.match(/^a=candidate:.*$/gm) ?? [];
+	const labels = lines.map((line) => {
+		const { type, address } = candidate(line);
+		return type === 'srflx' ? 'STUN' : kind(address);
+	});
+	return [...new Set(labels)].join(' + ') || 'none';
+}
+
+// SDP does not include subnet masks. A /24 mismatch is a hint, not proof.
+function privatePrefixes(description) {
+	const lines = description?.sdp.match(/^a=candidate:.*$/gm) ?? [];
+	return lines
+		.map(candidate)
+		.filter(
+			(c) => c.type === 'host'
+				&& c.protocol === 'udp'
+				&& privateIPv4.test(c.address),
+		)
+		.map((c) => c.address.slice(0, c.address.lastIndexOf('.')));
+}
+
+// Keep counts only. No raw addresses or session credentials go into diagnostics.
+export async function collectChecks(peer, checks) {
+	const stats = await peer.getStats();
+	const pairs = Array.from(stats.values()).filter(
+		(s) => s.type === 'candidate-pair',
+	);
+
+	if (pairs.some((pair) => pair.state === 'succeeded')) checks.reached = true;
+
+	for (const [label, field] of Object.entries({
+		sent: 'requestsSent',
+		received: 'requestsReceived',
+		replies: 'responsesReceived',
+	})) {
+		// Not all browsers report every counter. Missing values are not zeros.
+		const values = pairs.map((pair) => pair[field]).filter(Number.isFinite);
+		if (values.length) {
+			checks[label] = Math.max(
+				checks[label] ?? 0,
+				values.reduce((sum, n) => sum + n, 0),
+			);
+		}
+	}
+}
+
+export function connectionError(
+	peer,
+	checks,
+	localDescription,
+	remoteDescription = peer.remoteDescription,
+) {
+	const local = routes(localDescription ?? peer.localDescription);
+	const remote = routes(remoteDescription);
+	const details = `This device: ${local}. Other device: ${remote}. ICE: ${peer.iceConnectionState}. Checks sent: ${checks.sent ?? 'unknown'}, received: ${checks.received ?? 'unknown'}, replies: ${checks.replies ?? 'unknown'}.`;
+	if (
+		checks.reached
+		|| ['connected', 'completed'].includes(peer.iceConnectionState)
+	) {
+		return (
+			`A network path worked, but the data channel did not open. Refresh both devices and pair again. ${details}`
+		);
+	}
+
+	const reason =
+		peer.localDescription?.type === 'answer'
+			? 'The first device did not connect.'
+			: 'No direct route opened.';
+	const left = privatePrefixes(localDescription ?? peer.localDescription);
+	const right = privatePrefixes(remoteDescription);
+	if (
+		left.length
+		&& right.length
+		&& !left.some((prefix) => right.includes(prefix))
+	) {
+		return (
+			`${reason} The devices advertised different IPv4 ranges. Check whether one is using guest Wi-Fi, a second router or a VPN. ${details}`
+		);
+	}
+
+	if (checks.sent && checks.replies === 0 && checks.received === 0) {
+		return (
+			`${reason} No checks came back. Try both devices on another trusted network to check for isolation or UDP filtering. ${details}`
+		);
+	}
+
+	if (local === 'mDNS' && remote === 'mDNS') {
+		return (
+			`${reason} Only local device names were available. Check local network discovery. ${details}`
+		);
+	}
+
+	return (
+		`${reason} Keep both tabs active and scan the new reply promptly. ${details}`
+	);
+}
