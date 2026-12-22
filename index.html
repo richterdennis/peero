@@ -32,6 +32,22 @@
 				<p id="subtitle">
 					Share files, text and links directly between two devices.
 				</p>
+				<div class="connection-info">
+					<div class="network">
+						<p id="lan-mode" hidden>
+							<i data-lucide="wifi"></i>Same network
+						</p>
+						<p id="discovery" hidden>
+							<i data-lucide="globe"></i>
+							<span>STUN server <strong></strong></span>
+						</p>
+						<button id="switch-mode" hidden>Different networks?</button>
+						<button id="local-only" hidden>Use local network only</button>
+					</div>
+					<div class="privacy">
+						<i data-lucide="shield-check"></i>Encrypted connection <b>·</b> Client to client
+					</div>
+				</div>
 
 				<div class="card pairing">
 					<div role="tablist" aria-label="This device">
@@ -124,15 +140,6 @@
 							<a class="action" href="./"><i data-lucide="rotate-ccw"></i>Start over</a>
 						</section>
 					</div>
-				</div>
-				<div class="network">
-					<p id="lan-mode" hidden>Use the same local network.</p>
-					<p id="discovery" hidden>STUN server <strong></strong></p>
-					<button id="switch-mode" hidden>Different networks?</button>
-					<button id="local-only" hidden>Use local network only</button>
-				</div>
-				<div class="privacy">
-					<i data-lucide="shield-check"></i>Encrypted Connection <b>·</b> Client to Client
 				</div>
 			</section>
 			<section id="room" hidden>
@@ -298,8 +305,8 @@
 					maxlength="280"
 					required
 				>
-				<p>Each device chooses its own server. Peero won’t save the address
-					or include it in the invite. Some networks block direct connections.</p>
+				<p>Peero remembers this address in this tab until you reload or close it.
+					The address stays out of pairing links.</p>
 				<button class="primary">Use server</button>
 			</form>
 			<form id="manual" hidden>

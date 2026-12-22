@@ -2,6 +2,8 @@
 import './style.css';
 import {
 	createIcons,
+	Globe,
+	Wifi,
 	ClipboardPaste,
 	QrCode,
 	MonitorSmartphone,
@@ -27,9 +29,12 @@ import { watch } from './pairing/connection.js';
 import { setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
-let peer, session, link, sessionWatch, toastTimer;
+let peer, session, link, sessionWatch, toastTimer, stun;
+let localOnly = false;
 createIcons({
 	icons: {
+		Globe,
+		Wifi,
 		ClipboardPaste,
 		QrCode,
 		MonitorSmartphone,
@@ -64,6 +69,7 @@ function error(text) {
 
 	const restart = document.createElement('a');
 	restart.href = './';
+	if (session) restart.onclick = resetPairing;
 	restart.textContent = 'Start over';
 	$('#error').append(restart);
 	$('#error').scrollIntoView({ block: 'nearest' });
@@ -79,13 +85,26 @@ async function copy(text) {
 	}
 }
 
-setupPairingDialogs(accept, error);
+const initialMain = $('main').cloneNode(true);
 $('#manual textarea').maxLength = maxLinkLength;
 
-const tabs = [...document.querySelectorAll('[role="tab"]')];
+function resetPairing(event) {
+	event.preventDefault();
+	restart();
+}
+
+function restart(lan = localOnly || !stun) {
+	sessionWatch?.dispose();
+	sessionWatch = peer = session = undefined;
+	$('main').replaceWith(initialMain.cloneNode(true));
+	$('#toast').hidden = true;
+	history.replaceState(null, '', location.pathname);
+	setupPairing();
+	start(null, lan);
+}
 
 function selectTab(active) {
-	for (const tab of tabs) {
+	for (const tab of document.querySelectorAll('[role="tab"]')) {
 		const selected = tab === active;
 		tab.ariaSelected = String(selected);
 		tab.tabIndex = selected ? 0 : -1;
@@ -93,39 +112,44 @@ function selectTab(active) {
 	}
 }
 
-for (const tab of tabs) {
-	tab.onclick = () => selectTab(tab);
-	tab.onkeydown = (event) => {
-		let next;
-		if (event.key === 'Home') next = tabs[0];
-		if (event.key === 'End') next = tabs.at(-1);
-		if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-			next = tabs.find((other) => other !== tab);
-		}
+function setupPairing() {
+	setupPairingDialogs(accept, error);
 
-		if (!next || next.disabled) return;
+	const tabs = [...document.querySelectorAll('[role="tab"]')];
+	for (const tab of tabs) {
+		tab.onclick = () => selectTab(tab);
+		tab.onkeydown = (event) => {
+			let next;
+			if (event.key === 'Home') next = tabs[0];
+			if (event.key === 'End') next = tabs.at(-1);
+			if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+				next = tabs.find((other) => other !== tab);
+			}
 
+			if (!next || next.disabled) return;
+
+			event.preventDefault();
+			next.focus();
+			selectTab(next);
+		};
+	}
+
+	$('#copy').onclick = () => copy(link);
+	$('.brand').onclick = resetPairing;
+	$('#guest a').onclick = resetPairing;
+	$('#retry-mode').onclick = (event) => {
 		event.preventDefault();
-		next.focus();
-		selectTab(next);
+		restart(!session.lan);
 	};
+
+	$('#switch-mode').onclick = () => start(null, false, !session.lan);
+	$('#local-only').onclick = () => start(null, true);
 }
 
-$('#copy').onclick = () => copy(link);
-$('#switch-mode').onclick = () => start(null, false);
-$('#local-only').onclick = () => start(null, true);
-
-async function start(invite, lan = invite?.lan ?? true) {
-	let connection, stun;
-	if (lan) {
-		connection = createPeer();
-	}
-	else if (invite && session?.stun) {
-		stun = session.stun;
-		connection = createPeer(stun);
-	}
-	else {
-		const choice = await chooseStunServer(createPeer, session?.stun);
+async function start(invite, lan = invite?.lan ?? true, edit = false) {
+	let connection;
+	if (!lan && (!stun || edit)) {
+		const choice = await chooseStunServer(createPeer, stun);
 		if (!choice) {
 			if (!peer) return start();
 			return;
@@ -134,6 +158,11 @@ async function start(invite, lan = invite?.lan ?? true) {
 		connection = choice.connection;
 		stun = choice.address;
 	}
+	else {
+		connection = createPeer(lan ? undefined : stun);
+	}
+
+	if (!invite || !lan) localOnly = lan;
 
 	sessionWatch?.dispose();
 	peer = connection;
@@ -147,9 +176,9 @@ async function start(invite, lan = invite?.lan ?? true) {
 	$('#switch-mode').textContent = lan ? 'Different networks?' : 'Change server';
 	$('#local-only').hidden = !!invite || lan;
 
-	const attempt = { id: invite?.id ?? sessionId(), lan, stun, offer: invite?.description };
+	const attempt = { id: invite?.id ?? sessionId(), lan, offer: invite?.description };
 	session = attempt;
-	sessionWatch = watch(connection, attempt, { notify, copy, error });
+	sessionWatch = watch(connection, attempt, { notify, copy, error, restart });
 
 	const { attach, enableReverseChecks } = sessionWatch;
 	$('#reverse-checks').hidden = true;
@@ -193,6 +222,8 @@ async function start(invite, lan = invite?.lan ?? true) {
 		link = result.link;
 		$('#copy').disabled = $('#scan').disabled = false;
 		await draw($('#qr'), link);
+		if (connection !== peer) return;
+
 		$('#qr').removeAttribute('style');
 		$('#enlarge').disabled = false;
 	}
@@ -215,6 +246,7 @@ async function start(invite, lan = invite?.lan ?? true) {
 }
 
 async function accept(value, expected) {
+	const connection = peer;
 	$('#error').hidden = true;
 	try {
 		const input = readLink(value);
@@ -228,8 +260,8 @@ async function accept(value, expected) {
 			throw Error();
 		}
 
-		await peer.setRemoteDescription(input.description);
-		if (!$('#room').hidden) return;
+		await connection.setRemoteDescription(input.description);
+		if (connection !== peer || !$('#room').hidden) return;
 
 		$('#switch-mode').hidden = $('#local-only').hidden = true;
 		selectTab($('#tab-a'));
@@ -237,6 +269,8 @@ async function accept(value, expected) {
 		$('#scan').textContent = 'Connecting…';
 	}
 	catch {
+		if (connection !== peer) return;
+
 		error(
 			expected === 'offer'
 				? 'Use the invite from Device A.'
@@ -245,7 +279,7 @@ async function accept(value, expected) {
 	}
 }
 
-window.addEventListener('hashchange', (event) => {
+function openLink(event) {
 	if (!location.hash) return;
 
 	history.replaceState(null, '', location.pathname);
@@ -255,7 +289,7 @@ window.addEventListener('hashchange', (event) => {
 	}
 
 	accept(event.newURL);
-});
+}
 
 const initial = location.href;
 
@@ -277,10 +311,14 @@ else if (
 	$('#pair').hidden = true;
 	error("Update your browser to use Peero's QR codes and pairing links.");
 }
-else if (joining) {
-	$('#pair').hidden = true;
-	accept(initial);
-}
 else {
-	start(null, new URL(initial).searchParams.get('lan') !== '0');
+	setupPairing();
+	window.addEventListener('hashchange', openLink);
+	if (joining) {
+		$('#pair').hidden = true;
+		accept(initial);
+	}
+	else {
+		start(null, new URL(initial).searchParams.get('lan') !== '0');
+	}
 }

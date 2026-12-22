@@ -99,4 +99,10 @@ export function composer(channel, enqueue) {
 		document.body.classList.remove('drag');
 		enqueue(Array.from(event.dataTransfer.files));
 	};
+
+	return () => {
+		channel.removeEventListener('close', clearDraft);
+		clearDraft();
+		document.ondragover = document.ondragleave = document.ondrop = null;
+	};
 }

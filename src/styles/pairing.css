@@ -1,6 +1,11 @@
+.connection-info,
 .pairing {
+	width: 100%;
 	max-width: 440px;
-	margin: var(--space-4) auto var(--space-3);
+	margin: var(--space-3) auto;
+}
+
+.pairing {
 	overflow: hidden;
 }
 
@@ -125,39 +130,71 @@ video {
 	font-size: 15px;
 }
 
+.connection-info {
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: #ffffffb3;
+	text-align: left;
+}
+
+.connection-info svg {
+	width: 17px;
+	color: var(--violet);
+}
+
+.network,
+.network p {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
 .network {
+	flex-wrap: wrap;
+	row-gap: 0;
+	padding-bottom: var(--space-2);
+	border-bottom: 1px solid var(--line);
+}
+
+.network p {
+	flex: auto;
+	min-height: 36px;
+	color: var(--ink);
 	font-size: 14px;
+	font-weight: 700;
 }
 
 #discovery {
+	flex-basis: 100%;
+	min-width: 0;
 	overflow-wrap: anywhere;
 }
 
-#lan-mode {
-	display: inline;
+#discovery strong {
+	font-weight: 500;
+	color: var(--muted);
 }
 
 .network button {
-	display: inline;
-	margin-inline: var(--space-1);
-	min-height: 0;
-	padding: 0;
-	border: 0;
+	min-height: 36px;
+	padding: var(--space-1) var(--space-2);
 	color: var(--accent);
-	text-decoration: underline;
-	text-underline-offset: 3px;
+	font-size: 13px;
+}
+
+#switch-mode {
+	background: var(--wash);
+}
+
+#switch-mode:hover {
+	background: #e8deff;
 }
 
 .privacy {
-	justify-content: center;
+	padding-block: var(--space-2) var(--space-1);
 	font-size: 13px;
 	font-weight: 600;
-	gap: var(--space-2);
-	margin-top: var(--space-2);
-}
-
-.privacy svg {
-	width: 17px;
 }
 
 @media (min-width: 701px) and (max-height: 860px) {
@@ -168,10 +205,6 @@ video {
 
 	h1 {
 		font-size: 39px;
-	}
-
-	.pairing {
-		margin: var(--space-3) auto;
 	}
 
 }
@@ -187,10 +220,6 @@ video {
 		margin: auto;
 	}
 
-	.pairing {
-		margin: var(--space-3) auto;
-	}
-
 	.device {
 		padding: 16px 16px 8px;
 		gap: var(--space-2);
@@ -200,8 +229,22 @@ video {
 		font-size: 12px;
 	}
 
-	.network {
+	.network p {
 		font-size: 13px;
 	}
 
+}
+
+@media (max-width: 380px) {
+	.connection-info {
+		padding-inline: 12px;
+	}
+
+	.network button {
+		font-size: 12px;
+	}
+
+	.privacy {
+		gap: var(--space-1);
+	}
 }

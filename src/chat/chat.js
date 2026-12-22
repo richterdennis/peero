@@ -163,5 +163,5 @@ export function chat(copy, preview) {
 		return row;
 	}
 
-	return { entry, showText };
+	return { entry, showText, dispose: () => resize.disconnect() };
 }

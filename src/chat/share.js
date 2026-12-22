@@ -3,7 +3,7 @@ import { composer } from './composer.js';
 import { transfers } from './transfers.js';
 
 export function share(channel, notify, copy, preview) {
-	const { entry, showText } = chat(copy, preview);
+	const { entry, showText, dispose } = chat(copy, preview);
 	const pending = new Map();
 	const seen = new Set();
 	let nextId = 0;
@@ -64,11 +64,16 @@ export function share(channel, notify, copy, preview) {
 
 	channel.onmessage = (event) => receive(event.data).catch(() => channel.close());
 
-	channel.addEventListener('close', () => {
+	function close() {
+		channel.onmessage = null;
+		channel.removeEventListener('close', close);
 		for (const row of pending.values()) row.update('Delivery unconfirmed');
+		pending.clear();
 		document.body.classList.remove('drag');
 		transfer.close();
-	});
+	}
+
+	channel.addEventListener('close', close);
 
 	// Validate the entire submission before consuming an ID or clearing the draft.
 	function enqueue(items) {
@@ -97,5 +102,12 @@ export function share(channel, notify, copy, preview) {
 		send({ type: 'text', id: nextId, text: value });
 	}
 
-	composer(channel, enqueue);
+	const disposeComposer = composer(channel, enqueue);
+
+	return () => {
+		close();
+		disposeComposer();
+		dispose();
+		transfer.dispose();
+	};
 }

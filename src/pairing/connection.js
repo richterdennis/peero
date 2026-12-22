@@ -4,8 +4,8 @@ import { share } from '../chat/share.js';
 
 const $ = (selector) => document.querySelector(selector);
 
-export function watch(connection, attempt, { notify, copy, error }) {
-	let channel, timeout, disconnectTimer, sampling, reverseTimer;
+export function watch(connection, attempt, { notify, copy, error, restart }) {
+	let channel, timeout, disconnectTimer, sampling, reverseTimer, disposeChat;
 	let finished = false;
 	const checks = {};
 	const sample = () => collectChecks(connection, checks).catch(() => {});
@@ -59,6 +59,19 @@ export function watch(connection, attempt, { notify, copy, error }) {
 
 	function dispose() {
 		stopWatching();
+		$('#confirm a').onclick = null;
+		disposeChat?.();
+		// Give an outgoing leave message time to drain without delaying the new UI.
+		if (channel?.readyState === 'closing') {
+			const timer = setTimeout(() => connection.close(), 1000);
+			channel.onclose = () => {
+				clearTimeout(timer);
+				connection.close();
+			};
+
+			return;
+		}
+
 		connection.close();
 	}
 
@@ -152,12 +165,11 @@ export function watch(connection, attempt, { notify, copy, error }) {
 		$('#confirm a').onclick = (event) => {
 			event.preventDefault();
 			leave();
-
-			const target = event.currentTarget.href;
-			setTimeout(() => location.replace(target), 200);
+			dialog.close();
+			restart();
 		};
 
-		share(channel, notify, copy, preview);
+		disposeChat = share(channel, notify, copy, preview);
 	}
 
 	function attach(dataChannel) {

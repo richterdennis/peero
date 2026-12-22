@@ -48,8 +48,6 @@ dialog.onclose = () => {
 	if (dialog.open) return;
 
 	current?.abort();
-	$('#viewer img').removeAttribute('src');
-	$('#viewer a').removeAttribute('href');
 };
 
 export function preview(url, name) {
@@ -58,7 +56,13 @@ export function preview(url, name) {
 	$('#viewer strong').textContent = name;
 	$('#viewer a').href = url;
 	$('#viewer a').download = name;
-	show('#viewer');
+	show('#viewer').addEventListener('abort', () => {
+		$('#viewer img').removeAttribute('src');
+		$('#viewer img').alt = '';
+		$('#viewer strong').textContent = '';
+		$('#viewer a').removeAttribute('href');
+		$('#viewer a').removeAttribute('download');
+	}, { once: true });
 }
 
 export function chooseStunServer(createPeer, currentAddress = '') {
@@ -123,30 +127,34 @@ if (!('closedBy' in dialog)) {
 }
 
 $('#help').onclick = () => show('#info');
-$('#leave').onclick = () => show('#confirm');
-
-$('#enlarge').onclick = () => {
-	$('#large').src = $('#qr').toDataURL();
-	show('#large');
-};
 
 export function setupPairingDialogs(accept, error) {
+	$('#leave').onclick = () => show('#confirm');
+
+	$('#enlarge').onclick = () => {
+		$('#large').src = $('#qr').toDataURL();
+		show('#large').addEventListener('abort', () => $('#large').removeAttribute('src'), { once: true });
+	};
+
 	let expected;
 	$('#paste').onclick = $('#paste-reply').onclick = (event) => {
 		expected = event.currentTarget.id === 'paste' ? 'offer' : 'answer';
-		show(
+
+		const signal = show(
 			'#manual',
 			expected === 'offer' ? 'Paste invite link' : 'Paste reply link',
 		);
 
-		$('#manual').reset();
+		signal.addEventListener('abort', () => $('#manual').reset(), { once: true });
 		$('#manual textarea').focus();
 	};
 
 	$('#manual').onsubmit = (event) => {
 		event.preventDefault();
+
+		const value = $('#manual textarea').value;
 		dialog.close();
-		accept($('#manual textarea').value, expected);
+		accept(value, expected);
 	};
 
 	$('#scan-invite').onclick = () => openScanner('offer');

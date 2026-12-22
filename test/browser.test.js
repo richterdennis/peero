@@ -141,6 +141,10 @@ test('device tabs, scanner geometry and backdrop dismissal', async (t) => {
 	assert.equal(new URL(offer).search, '');
 	assert.match(new URL(offer).hash, /^#1o/);
 	await host.screenshot({ path: '.test-output/home.png', fullPage: true });
+	await host.click('#enlarge');
+	await host.waitForSelector('#large');
+	await host.keyboard.press('Escape');
+	await host.waitForFunction(() => !document.querySelector('#large').hasAttribute('src'));
 	await host.click('#help');
 	await checkDialogHeader(host);
 	await host.click('#dialog-title');
@@ -346,6 +350,21 @@ test('image preview, download and clipboard draft', async (t) => {
 	assert.equal(await guest.getByText('pasted.png').count(), 0);
 	await host.click('#composer .primary');
 	await guest.getByRole('button', { name: 'View pasted.png' }).waitFor();
+	await pasteImage();
+
+	const urls = await host.locator('#room img').evaluateAll((images) => images.map((image) => image.src));
+	assert.equal(urls.length, 3);
+	await host.click('#leave');
+	await host.click('#confirm a');
+	await host.waitForSelector('#pair');
+
+	const released = await host.evaluate(async (sources) => {
+		const results = await Promise.allSettled(sources.map((src) => fetch(src)));
+		return results.every((result) => result.status === 'rejected');
+	}, urls);
+	assert.ok(released);
+	assert.equal(await host.locator('#viewer strong').textContent(), '');
+	assert.equal(await host.locator('#viewer a').getAttribute('download'), null);
 });
 
 test('streaming, cancellation, disk errors and unsupported browsers', async (t) => {
@@ -363,6 +382,27 @@ test('cancel and confirm disconnect', async (t) => {
 	await host.click('#confirm a');
 	await guest.getByText('Disconnected', { exact: true }).waitFor();
 	await host.waitForSelector('#pair');
+	assert.equal((await host.inputValue('#manual textarea')).length, 0);
+});
+
+test('a late reply cannot change a fresh pairing attempt', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.goto(await readCode(host));
+	await host.evaluate(() => {
+		RTCPeerConnection.prototype.setRemoteDescription = () => new Promise((resolve) => {
+			window.finishAnswer = resolve;
+		});
+	});
+
+	await paste(host, await readCode(guest));
+	await host.waitForFunction(() => !!window.finishAnswer);
+	await host.click('.brand');
+	await host.waitForSelector('#enlarge:enabled');
+	await host.evaluate(() => window.finishAnswer());
+	assert.ok(await host.locator('#scan').isEnabled());
+	assert.ok(await host.locator('#tab-b').isEnabled());
 });
 
 test('scan invite and reply in both orientations', async (t) => {
@@ -620,6 +660,22 @@ test('Device B can configure STUN before scanning and reuse its own server', asy
 	assert.deepEqual(await guest.evaluate(() => window.servers), [{ urls: 'stun:b.example' }]);
 	await paste(host, await readCode(guest));
 	await guest.waitForSelector('#room');
+	await guest.fill('#message', 'previous session');
+	await guest.click('#leave');
+	await guest.click('#confirm a');
+	await guest.waitForSelector('#discovery');
+	assert.equal(await guest.locator('#discovery strong').textContent(), 'stun:b.example');
+	assert.equal(await guest.inputValue('#message'), '');
+	await host.getByText('Disconnected', { exact: true }).waitFor();
+	await host.click('#leave');
+	await host.click('#confirm a');
+	await host.waitForSelector('#discovery');
+	await guest.click('#tab-b');
+	await paste(guest, await readCode(host));
+	await guest.waitForSelector('#guest');
+	await paste(host, await readCode(guest));
+	await guest.waitForSelector('#room');
+	await host.waitForSelector('#room');
 });
 
 test('opening a different-network invite requires a local STUN choice', async (t) => {
@@ -692,7 +748,10 @@ async function checkTunnelFailure(page, url) {
 	await page.click('#local-only');
 	await page.waitForSelector('#lan-mode');
 	assert.deepEqual(await page.evaluate(() => window.servers), []);
-	await page.goto(url);
+	await page.click('#switch-mode');
+	await page.waitForSelector('#discovery');
+	assert.equal(await page.locator('#discovery strong').textContent(), 'stun:a.example:3478');
+	await page.reload();
 	await page.click('#tab-b');
 	await paste(page, invite);
 	await page.waitForSelector('#stun-url');
@@ -724,6 +783,12 @@ async function checkTunnelFailure(page, url) {
 		await page.locator('#error').innerText(),
 		/This device: .*Other device:/,
 	);
+
+	await page.click('#retry-mode');
+	await page.waitForSelector('#lan-mode');
+	await page.click('#switch-mode');
+	await page.waitForSelector('#discovery');
+	assert.equal(await page.locator('#discovery strong').textContent(), 'stun:b.example');
 }
 
 async function checkStreaming(sender, receiver) {

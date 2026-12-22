@@ -59,8 +59,15 @@ function fileRow(entry, mine, name, size) {
 // The receiver waits for disk writes before requesting more data.
 export function transfers(entry, send) {
 	const queue = [];
+	const urls = [];
 	let outgoing, incoming;
 	let buffered = 0;
+
+	function objectUrl(blob) {
+		const url = URL.createObjectURL(blob);
+		urls.push(url);
+		return url;
+	}
 
 	function next() {
 		outgoing = queue.shift();
@@ -185,7 +192,7 @@ export function transfers(entry, send) {
 
 	function saveInMemory(job) {
 		const link = action('Save file');
-		link.href = URL.createObjectURL(
+		link.href = objectUrl(
 			new Blob(job.parts, { type: 'application/octet-stream' }),
 		);
 		link.download = job.name;
@@ -287,7 +294,7 @@ export function transfers(entry, send) {
 		enqueue(id, file) {
 			const row = fileRow(entry, true, file.name, file.size);
 			if (file.size < threshold && images.test(file.name)) {
-				row.thumbnail(URL.createObjectURL(file), file.name, {
+				row.thumbnail(objectUrl(file), file.name, {
 					temporary: true,
 				});
 			}
@@ -307,6 +314,9 @@ export function transfers(entry, send) {
 					failed ? 'Sender could not read file' : 'Canceled by peer',
 				);
 			}
+		},
+		dispose() {
+			for (const url of urls) URL.revokeObjectURL(url);
 		},
 		close() {
 			if (incoming && !incoming.finalizing) end(incoming, 'Interrupted');
