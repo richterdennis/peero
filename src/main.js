@@ -91,8 +91,6 @@ function selectTab(active) {
 		tab.tabIndex = selected ? 0 : -1;
 		document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
 	}
-
-	$('.network').hidden = active === $('#tab-b') && $('#guest').hidden;
 }
 
 for (const tab of tabs) {
@@ -115,12 +113,26 @@ for (const tab of tabs) {
 
 $('#copy').onclick = () => copy(link);
 $('#switch-mode').onclick = () => start(null, false);
+$('#local-only').onclick = () => start(null, true);
 
 async function start(invite, lan = invite?.lan ?? true) {
-	const connection = lan ? createPeer() : await chooseStunServer(createPeer);
-	if (!connection) {
-		if (!peer) return start();
-		return;
+	let connection, stun;
+	if (lan) {
+		connection = createPeer();
+	}
+	else if (invite && session?.stun) {
+		stun = session.stun;
+		connection = createPeer(stun);
+	}
+	else {
+		const choice = await chooseStunServer(createPeer, session?.stun);
+		if (!choice) {
+			if (!peer) return start();
+			return;
+		}
+
+		connection = choice.connection;
+		stun = choice.address;
 	}
 
 	sessionWatch?.dispose();
@@ -129,16 +141,18 @@ async function start(invite, lan = invite?.lan ?? true) {
 	$('#error').hidden = $('#retry-mode').hidden = true;
 
 	$('#discovery').hidden = lan;
+	$('#discovery strong').textContent = stun ?? '';
 	$('#lan-mode').hidden = !lan;
-	$('#switch-mode').hidden = !!invite || !lan;
+	$('#switch-mode').hidden = !!invite;
+	$('#switch-mode').textContent = lan ? 'Different networks?' : 'Change server';
 	$('#local-only').hidden = !!invite || lan;
 
-	const attempt = { id: invite?.id ?? sessionId(), lan, offer: invite?.description };
+	const attempt = { id: invite?.id ?? sessionId(), lan, stun, offer: invite?.description };
 	session = attempt;
 	sessionWatch = watch(connection, attempt, { notify, copy, error });
 
 	const { attach, enableReverseChecks } = sessionWatch;
-	$('#lan-connect').hidden = true;
+	$('#reverse-checks').hidden = true;
 	link = undefined;
 	$('#guest').hidden = !invite;
 	$('#scan').hidden = $('#paste-reply').hidden = !!invite;
@@ -217,7 +231,7 @@ async function accept(value, expected) {
 		await peer.setRemoteDescription(input.description);
 		if (!$('#room').hidden) return;
 
-		$('#switch-mode').hidden = true;
+		$('#switch-mode').hidden = $('#local-only').hidden = true;
 		selectTab($('#tab-a'));
 		$('#tab-b').disabled = $('#scan').disabled = $('#paste-reply').disabled = true;
 		$('#scan').textContent = 'Connecting…';

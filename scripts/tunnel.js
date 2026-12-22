@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'vite';
 import { cloudflared } from './cloudflared.js';
 
@@ -94,10 +95,12 @@ const server = createServer((req, res) => {
 
 let child;
 let closing = false;
+const shutdown = new AbortController();
 async function stop(code) {
 	if (closing) return;
 
 	closing = true;
+	shutdown.abort();
 	process.exitCode = code;
 
 	child?.kill();
@@ -107,6 +110,59 @@ async function stop(code) {
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop(0));
+
+// cloudflared can register a connection before its public hostname resolves.
+async function checkPublicSite(origin, url) {
+	console.log('Checking public DNS and HTTPS. Press Ctrl+C to stop sharing.');
+
+	const hostname = new URL(url).hostname;
+	const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(120000)]);
+	let reason;
+
+	while (!signal.aborted) {
+		let failure;
+		try {
+			const response = await fetch(url, {
+				redirect: 'manual',
+				signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+			});
+
+			const html = await response.text();
+			if (response.ok && html.includes(`<meta name="peero-origin" content="${url}/">`)) {
+				console.log([
+					'',
+					`Open on this computer: ${origin}/`,
+					`Public URL used by the QR code: ${url}/`,
+					'',
+					'Press Ctrl+C to stop sharing.',
+				].join('\n'));
+
+				return;
+			}
+
+			failure = response.ok ? 'Unexpected page' : `HTTP ${response.status}`;
+		}
+		catch (error) {
+			if (signal.aborted) break;
+
+			failure = error.cause?.code === 'ENOTFOUND'
+				? 'DNS could not resolve the public hostname'
+				: error.cause?.code ?? error.message;
+		}
+
+		if (failure !== reason) {
+			reason = failure;
+			console.log(`${hostname}: ${reason}. Retrying for up to two minutes…`);
+		}
+
+		await delay(5000, undefined, { signal }).catch(() => {});
+	}
+
+	if (!closing) {
+		console.error(`Public tunnel unavailable: ${reason}. Try again later or use npm run dev locally.`);
+		await stop(1);
+	}
+}
 
 try {
 	await ready.promise;
@@ -132,14 +188,7 @@ try {
 			const url = line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/)?.[0];
 			if (url && !address) {
 				address = url;
-				console.log([
-					'',
-					`Open on this computer: ${origin}/`,
-					`Public URL used by the QR code: ${url}/`,
-					'',
-					'Allow a few seconds for the tunnel to connect. Press Ctrl+C to stop sharing.',
-					'',
-				].join('\n'));
+				checkPublicSite(origin, url);
 			}
 			else if (/ERR|failed|error|Registered tunnel connection/i.test(line)) {
 				console.log(line);

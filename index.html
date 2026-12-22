@@ -115,11 +115,8 @@
 							id="guest"
 							hidden
 						>
-							<div id="lan-connect" hidden>
-								<p>
-									Device B also checks the connection automatically after five
-									seconds. You can start sooner.
-								</p>
+							<div id="reverse-checks" hidden>
+								<p></p>
 								<button class="primary" id="start-checks">
 									Connect from here
 								</button>
@@ -130,17 +127,12 @@
 				</div>
 				<div class="network">
 					<p id="lan-mode" hidden>Use the same local network.</p>
-					<p id="discovery" hidden>Using your STUN server for direct pairing.</p>
+					<p id="discovery" hidden>STUN server <strong></strong></p>
 					<button id="switch-mode" hidden>Different networks?</button>
-					<a
-						id="local-only"
-						href="./"
-						hidden
-					>Use local network only</a>
+					<button id="local-only" hidden>Use local network only</button>
 				</div>
 				<div class="privacy">
-					<i data-lucide="shield-check"></i>Encrypted connection <b>·</b> No
-					cloud storage
+					<i data-lucide="shield-check"></i>Encrypted Connection <b>·</b> Client to Client
 				</div>
 			</section>
 			<section id="room" hidden>
@@ -298,6 +290,8 @@
 				<input
 					id="stun-url"
 					placeholder="stun:host.example:3478"
+					inputmode="url"
+					autocorrect="off"
 					autocomplete="off"
 					autocapitalize="none"
 					spellcheck="false"

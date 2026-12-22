@@ -61,13 +61,14 @@ export function preview(url, name) {
 	show('#viewer');
 }
 
-export function chooseStunServer(createPeer) {
+export function chooseStunServer(createPeer, currentAddress = '') {
 	const form = $('#stun');
 	const input = $('#stun-url');
 	const { promise, resolve } = Promise.withResolvers();
 	const signal = show('#stun');
 
 	input.setCustomValidity('');
+	input.value = currentAddress;
 	input.focus();
 	input.oninput = () => input.setCustomValidity('');
 
@@ -77,7 +78,7 @@ export function chooseStunServer(createPeer) {
 			const address = input.value.trim().replace(/^stun:/i, 'stun:');
 			if (!address) throw new TypeError();
 
-			resolve(createPeer(address));
+			resolve({ connection: createPeer(address), address });
 			dialog.close();
 		}
 		catch {

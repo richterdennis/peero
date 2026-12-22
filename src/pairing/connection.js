@@ -19,7 +19,11 @@ export function watch(connection, attempt, { notify, copy, error }) {
 
 	function enableReverseChecks(startChecks) {
 		const button = $('#start-checks');
-		$('#lan-connect').hidden = false;
+		const hint = $('#reverse-checks p');
+		$('#reverse-checks').hidden = false;
+		hint.textContent = attempt.lan
+			? 'Device B also checks the connection automatically after five seconds. You can start sooner.'
+			: 'After Device A scans the reply, tap Connect from here if the devices are still waiting.';
 		button.disabled = false;
 		button.textContent = 'Connect from here';
 
@@ -27,6 +31,7 @@ export function watch(connection, attempt, { notify, copy, error }) {
 			if (finished || button.disabled || !$('#room').hidden) return;
 
 			clearTimeout(reverseTimer);
+			hint.textContent = 'Keep both devices open until connected.';
 			button.disabled = true;
 			button.textContent = 'Checking connection…';
 			try {
@@ -37,10 +42,10 @@ export function watch(connection, attempt, { notify, copy, error }) {
 			}
 		}
 
-		// Device B cannot tell when A scans the reply. Give A a head start,
-		// then check both ways without starting a countdown on the visible QR.
+		// Across networks, outbound ICE checks can fail before A scans the reply.
+		// B can still respond to incoming checks while waiting for confirmation.
 		button.onclick = run;
-		reverseTimer = setTimeout(run, 5000);
+		if (attempt.lan) reverseTimer = setTimeout(run, 5000);
 	}
 
 	function stopWatching() {

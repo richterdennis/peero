@@ -23,8 +23,7 @@ export function createPeer(stun) {
 }
 
 // Device B can answer incoming ICE checks while it defers its own.
-async function prepareLanReply(peer, offer) {
-	const { sdp } = lanDescription(offer);
+async function prepareReply(peer, { sdp }) {
 	const candidates = [];
 	const lines = sdp.split('\r\n').filter((line) => {
 		if (line.startsWith('a=candidate:')) {
@@ -45,9 +44,9 @@ async function prepareLanReply(peer, offer) {
 
 export async function generate(peer, id, offer, lan) {
 	let startChecks;
-	if (offer && lan) startChecks = await prepareLanReply(peer, offer);
-	else if (offer) await peer.setRemoteDescription(offer);
+	if (offer) startChecks = await prepareReply(peer, lan ? lanDescription(offer) : offer);
 	await peer.setLocalDescription();
+
 	if (peer.iceGatheringState !== 'complete') {
 		const { promise, resolve } = Promise.withResolvers();
 		const signal = AbortSignal.timeout(6000);

@@ -545,6 +545,83 @@ test('compact fragments preserve the session, fingerprint and reply SDP in exist
 	await guest.waitForSelector('#room');
 });
 
+test('STUN reply waits for the scan before initiating reverse checks', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	for (const page of [host, guest]) {
+		await page.addInitScript(() => {
+			// Use real WebRTC without depending on an external STUN service.
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor() {
+					super({ iceServers: [] });
+					window.currentPeer = this;
+				}
+			};
+		});
+	}
+
+	await host.goto(url);
+	await host.click('#switch-mode');
+	await host.fill('#stun-url', 'stun:a.example');
+	await host.click('#stun button');
+
+	const invite = await readCode(host);
+	await guest.clock.install();
+	await guest.goto(invite);
+	await guest.fill('#stun-url', 'stun:b.example');
+	await guest.click('#stun button');
+
+	const reply = await readCode(guest);
+	await guest.clock.fastForward(90000);
+	assert.ok(await guest.locator('#start-checks').isEnabled());
+	assert.equal(
+		await guest.evaluate(() => window.currentPeer.remoteDescription.sdp.includes('a=candidate:')),
+		false,
+	);
+
+	await paste(host, reply);
+	await host.waitForSelector('#room');
+	await guest.waitForSelector('#room');
+});
+
+test('Device B can configure STUN before scanning and reuse its own server', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	for (const page of [host, guest]) {
+		await page.addInitScript(() => {
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor(config) {
+					super({ iceServers: [] });
+					window.servers = config.iceServers;
+				}
+			};
+		});
+
+		await page.goto(url);
+	}
+
+	await guest.click('#tab-b');
+	await guest.waitForSelector('#lan-mode');
+	for (const [page, address] of [[host, 'stun:a.example'], [guest, 'stun:b.example']]) {
+		await page.click('#switch-mode');
+		await page.fill('#stun-url', address);
+		await page.click('#stun button');
+		await page.waitForSelector('#discovery');
+		assert.equal(await page.locator('#discovery strong').textContent(), address);
+	}
+
+	await guest.click('#switch-mode');
+	assert.equal(await guest.inputValue('#stun-url'), 'stun:b.example');
+	await guest.click('#close');
+	await scanCode(guest, host, '#scan-invite');
+	await guest.waitForSelector('#guest');
+	assert.ok(await guest.locator('#stun-url').isHidden());
+	assert.equal(await guest.locator('#discovery strong').textContent(), 'stun:b.example');
+	assert.deepEqual(await guest.evaluate(() => window.servers), [{ urls: 'stun:b.example' }]);
+	await paste(host, await readCode(guest));
+	await guest.waitForSelector('#room');
+});
+
 test('opening a different-network invite requires a local STUN choice', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t);
@@ -590,6 +667,8 @@ async function checkTunnelFailure(page, url) {
 
 	const localInvite = await readCode(page);
 	await page.click('#switch-mode');
+	assert.equal(await page.locator('#stun-url').getAttribute('inputmode'), 'url');
+	assert.equal(await page.locator('#stun-url').getAttribute('autocorrect'), 'off');
 	await page.click('#close');
 	assert.equal(await readCode(page), localInvite);
 	await page.click('#switch-mode');
@@ -626,6 +705,8 @@ async function checkTunnelFailure(page, url) {
 		{ urls: 'stun:b.example' },
 	]);
 
+	await page.click('#start-checks');
+	await page.waitForFunction(() => window.connection.remoteDescription.sdp.includes('a=candidate:'));
 	await page.waitForSelector('#enlarge:enabled');
 	await page.evaluate(() => {
 		Object.defineProperty(window.connection, 'connectionState', {

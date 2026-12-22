@@ -5,6 +5,7 @@
 	"license": "Apache-2.0",
 	"type": "module",
 	"scripts": {
+		"start": "npm run dev",
 		"dev": "vite --host 127.0.0.1",
 		"dev:tunnel": "node scripts/tunnel.js",
 		"build": "vite build --base ./",

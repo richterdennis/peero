@@ -117,7 +117,7 @@ video {
 	display: block;
 }
 
-#lan-connect p {
+#reverse-checks p {
 	margin-bottom: var(--space-3);
 }
 
@@ -129,17 +129,17 @@ video {
 	font-size: 14px;
 }
 
-.network p {
+#discovery {
+	overflow-wrap: anywhere;
+}
+
+#lan-mode {
 	display: inline;
 }
 
-#local-only,
-#switch-mode {
-	margin-left: var(--space-1);
-}
-
-#switch-mode {
+.network button {
 	display: inline;
+	margin-inline: var(--space-1);
 	min-height: 0;
 	padding: 0;
 	border: 0;

@@ -36,9 +36,10 @@ Keep both tabs open and awake. Refreshing ends the session and clears the chat. 
 - Share pairing codes and links only with someone you trust. They contain temporary connection credentials and may reveal network addresses. Browsers omit the link fragment from HTTP requests, but copied links can remain in clipboard or chat history.
 - Peero processes camera frames locally. It does not scan received files for malware.
 - By default, Peero looks for a direct connection on the local network without contacting a STUN server. Guest Wi-Fi isolation, VPNs, firewalls and browser permissions can prevent devices from reaching each other.
-- To try **different networks**, select **Different networks?** on Device A before sharing the invite. Each device supplies its own trusted STUN server. The server sees that device’s public IP address. Peero keeps the server choice in memory and leaves it out of the invite. If the networks block a direct route, pairing fails.
+- To try **different networks**, select **Different networks?** on Device A before sharing the invite. On Device B, you can choose a STUN server before scanning or enter one when prompted. Use Peero’s scanner or paste the invite in the same browser tab to reuse your choice. The selected address appears below the pairing card.
+- Each device chooses its own trusted STUN server. The server sees that device’s public IP address. Peero keeps the address in memory and leaves it out of pairing links. Local-only invites skip STUN. If the networks block a direct route, pairing fails.
 
-If a code is hard to scan, tap it to enlarge it and keep the white border in view. If pairing stalls after the second scan, leave both tabs open. Device B automatically tries connecting in the other direction on local networks. **Connect from here** starts those checks immediately.
+If a code is hard to scan, tap it to enlarge it and keep the white border in view. Leave both tabs open. On local networks, Device B automatically tries connecting in the other direction. When using STUN, Device B waits so you have time to scan. If the devices are still waiting after Device A scans the reply, tap **Connect from here** on Device B.
 
 ## Run locally
 
@@ -49,7 +50,9 @@ npm ci
 npm run dev
 ```
 
-Open the printed local URL in two tabs to try pairing on one computer. To test with a phone, run `npm run dev:tunnel` instead. Open the computer link printed in the terminal and scan its invite on the phone.
+Open the printed local URL in two tabs to try pairing on one computer. To test with a phone, run `npm run dev:tunnel` instead. The command checks that the public HTTPS address serves Peero before printing the links. Open the computer link and scan its invite on the phone.
+
+If the public hostname does not resolve, the command retries for up to two minutes. If it times out, try again later. You can still use `npm run dev` for local testing.
 
 The tunnel command downloads a checksum-verified Cloudflare client unless you provide one through `CLOUDFLARED_PATH`. Anyone with the temporary public URL can load the app until you stop the command with Ctrl+C. The tunnel serves the site only. The devices still need a direct WebRTC connection.
 

@@ -168,7 +168,7 @@ header {
 }
 
 .primary {
-	background: linear-gradient(115deg, #7441ee, #6031d4);
+	background: linear-gradient(115deg, #7441ee, #6031d4) var(--violet);
 	border-color: #6132d6;
 	color: white;
 	box-shadow:
