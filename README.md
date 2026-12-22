@@ -1,86 +1,71 @@
 # Peero
 
-Peero shares files, plain text and web links between two browsers over an ordered WebRTC data channel. It runs from a static site with no application backend, accounts, analytics, signaling service or TURN relay. Peero defaults to local network discovery on every deployment.
+Send files, text and links directly between two browsers. Pair a phone with a computer by scanning two QR codes, then drag a file into the chat or paste a screenshot. Neither device needs an account or an installed app.
 
-## Pair two devices
+Peero is a static website. The host serves the app, and the browsers exchange messages and files over an encrypted WebRTC connection. There’s no upload server, cloud storage or relay.
 
-1. Open the deployed HTTPS site on **Device A**. Use a trusted local network that allows devices to reach each other. For separate networks, select **Different networks?** before sharing the invitation. Enter a trusted STUN server on each device when prompted.
-2. On **Device B**, open Peero, choose the **Device B** tab and select **Scan invite code**. Allow camera access and point the camera at the first device’s QR code. You can also use a phone’s camera app to open the invite directly.
-3. On **Device A**, select **Scan reply code** and scan the QR code displayed on Device B. Click either code to enlarge it.
+## Connect two devices
 
-WebRTC needs both devices to exchange session descriptions. The second scan carries the answer back to the original tab. If either camera is unavailable, copy that link through a private channel. Use **Paste invite link** on Device B, then **Paste reply** on Device A in the original tab. Keep both tabs open and awake.
+Start with both devices on the same trusted network. A computer on Ethernet and a phone on Wi-Fi can pair if the router lets them communicate. Open the same Peero site over HTTPS in a current browser on each device.
 
-Only exchange links with a trusted peer. Links contain temporary connection credentials and may expose network addresses. The pairing data travels in the URL fragment, which browsers omit from HTTP requests. Peero removes the fragment on load. Reload both devices and generate fresh codes after an update. A copied link may remain in clipboard history or the app used to send it.
+1. **Device A** shows the invite. Leave that tab open.
+2. On the other device, choose the **Device B** tab and select **Scan invite code**. Scan Device A’s invite to generate a reply. You can also open the invite with your phone’s camera app.
+3. Back on **Device A**, select **Scan reply code** and scan the reply on Device B.
 
-## Share
+The two scans let each browser tell the other how to connect without a signaling server. Either device can send files once connected.
 
-Chat shows local previews of JPEG, PNG, GIF, WebP and AVIF files under 50 MiB when the browser can display them. Tap a preview to enlarge it or download the original. Files streamed directly to disk skip in-memory previews on the receiving device. Paste a screenshot into the message field to review it before sending. Use **Latest** to return to recent messages after scrolling up.
+**No camera?** Copy the invite from Device A and send it privately to Device B. Choose **Paste invite link** on Device B, then copy its reply back to the original tab on Device A and choose **Paste reply**. You can mix scans and pasted links.
 
-- Drop files onto the connected page or choose them with the paperclip. Peero offers files one at a time in each direction. You can still chat while a transfer is pending.
-- Send messages of up to 4,000 UTF-16 code units. On desktop, Enter sends and Shift+Enter inserts a newline. Standalone HTTP and HTTPS links have an explicit open action.
-- Files smaller than 50 MiB arrive automatically while they fit in the 100 MiB memory budget for received files. Use **Save file** before leaving. Saving a copy keeps the original available in the tab.
-- For files of 50 MiB or more, or when the next file would exceed the memory budget, choose **Accept & save** and select a destination, or **Decline**. Use desktop Chrome or Edge over HTTPS on the receiving device. If the browser lacks the save picker, Peero skips the file and keeps the connection open.
-- Streaming has no Peero file size cap. Allow enough disk space, including temporary storage. The receiver requests 1 MiB at a time in 16 KiB messages, waiting for each write before requesting more. Either side can cancel during transfer. Speed and remaining time are estimates.
-- **Delivered** acknowledges receipt in memory. **Saved by peer** confirms the destination stream closed successfully. Peero does not scan files. Only accept files from trusted sources.
-- Each direction allows 1,000 items per session.
-- Refreshing ends the session and clears the local view. Interrupted transfers cannot resume.
+## Send and save files
 
-## Develop and deploy
+Drop files into the chat or select them with the paperclip. You can keep chatting while a file transfers. Tap an image preview to enlarge it.
 
-Use Node.js 24 and npm. Run `npm ci` and `npm run dev` for local development. Use two tabs at the same local address to test pairing. A localhost QR link cannot reach your computer from a phone.
+| What happens on the receiving device | When |
+| --- | --- |
+| The file arrives in memory. Choose **Save file** to keep it. | The file is under 50 MiB and fits within the session’s 100 MiB receive budget. |
+| Peero asks you to **Accept & save** or **Decline**. Accepted files stream directly to disk. | The file is 50 MiB or larger, or would exceed the remaining receive budget. |
 
-### Test on a phone with a Quick Tunnel
+For direct-to-disk transfers, use desktop Chrome or Edge on the receiving device. If the browser lacks a compatible save picker, Peero skips the file and keeps the chat open. Streamed files have no size limit imposed by Peero and do not appear as image previews.
 
-Run `npm run dev:tunnel` on your computer. The first run downloads a checksum-verified Cloudflare client to the npm project cache. No account, domain or manual certificate installation is required. Set `CLOUDFLARED_PATH` to use your own executable.
+**Delivered** means the file reached the receiving tab. **Saved by peer** means the streamed file finished saving. Saving an in-memory file keeps its original in the tab and does not restore the receive budget.
 
-1. Open the **computer** link printed by the command. Its loopback address works only on this computer.
-2. Scan the invitation with your phone. The QR code opens the temporary public HTTPS site. Keep both devices on the same local network for WebRTC.
-3. Scan the reply on the computer. Press Ctrl+C in the terminal when finished.
+Keep both tabs open and awake. Refreshing ends the session and clears the chat. Interrupted transfers cannot resume.
 
-Anyone with the public URL can load the built app until the command stops. Only generated assets and the app icon are served. Pairing data stays in URL fragments and transfers use WebRTC. Source edits rebuild automatically. Refresh both tabs to pick up changes and pair again.
+## Privacy and connectivity
 
-[Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) are for development. Each run creates a new URL. If the phone cannot resolve the hostname after a minute, check whether its network allows `trycloudflare.com`.
+- Share pairing codes and links only with someone you trust. They contain temporary connection credentials and may reveal network addresses. Browsers omit the link fragment from HTTP requests, but copied links can remain in clipboard or chat history.
+- Peero processes camera frames locally. It does not scan received files for malware.
+- By default, Peero looks for a direct connection on the local network without contacting a STUN server. Guest Wi-Fi isolation, VPNs, firewalls and browser permissions can prevent devices from reaching each other.
+- To try **different networks**, select **Different networks?** on Device A before sharing the invite. Each device supplies its own trusted STUN server. The server sees that device’s public IP address. Peero keeps the server choice in memory and leaves it out of the invite. If the networks block a direct route, pairing fails.
 
-### Optional STUN server
+If a code is hard to scan, tap it to enlarge it and keep the white border in view. If pairing stalls after the second scan, leave both tabs open. Device B automatically tries connecting in the other direction on local networks. **Connect from here** starts those checks immediately.
 
-Peero has no default ICE server. Choose **Different networks?** on Device A and enter a trusted STUN address such as `stun:host.example:3478` (replace the example with your server). Share the new invite. Device B enters its own trusted server when opening, scanning or pasting the invite. The servers can differ. The app keeps the choice in memory for that pairing and never puts the server address in the link. The link fragment requests the mode but cannot specify a server.
+## Run locally
 
-STUN helps each browser discover its public network address. The selected server sees that address and the pairing links may contain it. Messages and files travel directly between devices. TURN relays are unsupported, so some networks cannot connect. The development tunnel is independent of this setting.
+With Node.js 24 and npm installed, run these commands from the repository root.
 
-### Troubleshoot direct connections
+```sh
+npm ci
+npm run dev
+```
 
-LAN-only mode is the default. To return from **Different networks?**, choose **Use local network only** on the first device. Scan the new invite and reply. This mode skips STUN and advertises only private IPv4 and local mDNS host candidates over UDP. The public tunnel can still serve the app. A wired computer and a phone on Wi-Fi can use this mode if the router allows traffic between them.
+Open the printed local URL in two tabs to try pairing on one computer. To test with a phone, run `npm run dev:tunnel` instead. Open the computer link printed in the terminal and scan its invite on the phone.
 
-In LAN-only mode, scan the reply with Device A as usual. If the devices are still waiting five seconds after Device B generates its reply, Device B automatically starts checking the connection in the other direction. Select **Connect from here** on Device B to start those checks sooner. Keep both tabs open until connected.
+The tunnel command downloads a checksum-verified Cloudflare client unless you provide one through `CLOUDFLARED_PATH`. Anyone with the temporary public URL can load the app until you stop the command with Ctrl+C. The tunnel serves the site only. The devices still need a direct WebRTC connection.
 
-Connection errors summarize the routes and WebRTC connectivity checks observed by each browser. These are counts, not network addresses. If neither side receives checks, check that both devices are on the main network and have local network access. A firewall, VPN or guest network can prevent direct pairing. Peero has no relay.
+## Self-hosting
 
-### Deploy
+Run `npm run build` and serve the contents of `dist/` on any static HTTPS host. Peero works at the domain root or under a path such as `/peero/` with a trailing slash. No backend or environment variables are required.
 
-Run `npm run build` and serve the contents of `dist/` on a static HTTPS host. A subdirectory works with a trailing slash. Serve the HTML with revalidation and allow long-lived caching for hashed assets. Keep camera access enabled for the site. No environment variables are required.
+The [GitHub Pages workflow](.github/workflows/deploy.yml) is one example of deploying the tested build.
 
-Pairing requires WebRTC data channels, `Promise.withResolvers()`, `AbortSignal.timeout()` and native `Uint8Array` Base64 and hex methods (`toBase64`, `fromBase64`, `toHex` and `fromHex`). QR scanning also requires camera access. If a scan stalls, enlarge the QR code on the other device, keep the white border visible, and move back until the camera focuses. Peero reads the full camera frame locally. If pairing fails, check camera and local network permissions or try a different network. VPNs, firewalls, browser privacy restrictions and guest Wi-Fi can prevent local discovery. Without relays, connections across separate networks are unreliable.
+## Development
 
-## Verify
+- `npm run lint` checks the project with ESLint.
+- `npm test` builds the site and runs the test suite. Browser tests use an installed Microsoft Edge by default. Set `BROWSER_CHANNEL=chrome` to use Google Chrome.
+- The browser tests pair independent browser contexts over WebRTC. They simulate camera input and the save picker, so test those interactions on physical devices when changing them.
 
-`npm test` builds the site and runs independent headless browser tests. Install Microsoft Edge or set `BROWSER_CHANNEL=chrome` for an installed Chrome browser. The tests use two independent browser contexts, a mobile viewport, a simulated camera, real WebRTC, a byte comparison of a downloaded file, and drag and drop. Screenshots go to `.test-output/`. Run `npm run lint` to check the project with ESLint and `npm run lint:fix` to apply automatic fixes. Use tabs for code indentation as configured in `.editorconfig`.
-
-The suite covers overlapping camera requests, wrong link types, mobile landscape layout, simultaneous transfers, session limits and a disconnect during the final disk save. The streaming test substitutes a browser-private file handle for the native save dialog and verifies a transfer larger than 100 MiB byte for byte. Before releasing to a new device combination, test both pairing directions over HTTPS on physical devices. Check camera focus, manual link exchange, the native save dialog and disconnection.
-
-## Source
-
-- `src/main.js` coordinates pairing and page state.
-- `src/pairing/connection.js` manages WebRTC connection state, timeouts and disconnection.
-- `src/ui/dialog.js` handles dialogs, link entry and camera permissions.
-- `src/pairing/pair.js` creates WebRTC peers, gathers ICE candidates and draws QR codes.
-- `src/pairing/codec.js` packs the 128-bit session ID, pairing mode and message type into the link fragment. It stores standard SHA-256 fingerprints as 32 bytes, compresses the remaining SDP with a shared DEFLATE dictionary and validates incoming links. Both directions enforce the same limits of 32 KiB for SDP, 3,500 characters for the encoded payload and 4,096 characters for the full link.
-- `src/pairing/network.js` selects LAN candidates and summarizes connectivity checks.
-- `src/ui/scanner.js` uses native QR detection first. It loads the ZXing WebAssembly fallback from `src/ui/decoder.js` if detection is unavailable, fails or misses three times.
-- `src/chat/share.js` handles messages and channel events.
-- `src/chat/composer.js` handles drafts, file selection, pasting and drag and drop.
-- `src/chat/chat.js` renders message actions, file details, timestamps and image previews.
-- `src/chat/transfers.js` handles file offers, flow control, saving and cancellation.
-- `index.html` and the styles in `src/styles/` define the responsive interface. `src/style.css` imports the component styles.
+The [pairing code](src/pairing/) handles QR payloads and WebRTC connections. The [chat code](src/chat/) handles messages and file transfers. The [UI code](src/ui/) handles dialogs and scanning.
 
 ## License
 
