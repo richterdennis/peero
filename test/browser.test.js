@@ -122,6 +122,143 @@ async function pair(t) {
 	return { host, guest };
 }
 
+test('installed assets support a fresh invite and reply scan without the web host', async (t) => {
+	const site = await preview({ base: '/peero/', preview: { host: '127.0.0.1', port: 0 } });
+	const start = site.resolvedUrls.local[0];
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+
+	try {
+		assert.equal(new URL(start).pathname, '/peero/');
+		for (const page of [host, guest]) {
+			await page.goto(start);
+			await page.waitForFunction(() => navigator.serviceWorker.controller);
+
+			const manifest = await page.evaluate(async () => {
+				const response = await fetch(document.querySelector('link[rel="manifest"]').href);
+				return response.json();
+			});
+
+			assert.equal(new URL(manifest.scope, start).href, start);
+			assert.equal(new URL(manifest.start_url, start).href, start);
+			await page.goto('about:blank');
+
+			const session = await page.context().newCDPSession(page);
+			await session.send('Network.clearBrowserCache');
+		}
+	}
+	finally {
+		await site.close();
+	}
+
+	await host.goto(new URL('index.html', start).href);
+
+	const invite = await readCode(host);
+	assert.ok(invite.startsWith(`${start}#`));
+	await guest.goto(invite);
+	await scanCode(host, guest, '#scan');
+	await host.fill('#message', 'Offline hello');
+	await host.click('#composer .primary');
+	await guest.getByText('Offline hello', { exact: true }).waitFor();
+
+	const buffer = randomBytes(65536);
+	await guest.setInputFiles('#files', { name: 'offline.bin', mimeType: 'application/octet-stream', buffer });
+
+	const download = host.waitForEvent('download');
+	await host.getByRole('link', { name: 'Save file', exact: true }).click();
+	assert.deepEqual(await readFile(await (await download).path()), buffer);
+});
+
+test('reject a broken offline update and offer a valid retry without interrupting chats', async (t) => {
+	const update = (await readFile('dist/sw.js', 'utf8')).replace('"version":"', '"version":"next-');
+	let deployed = false;
+	let missing = false;
+	let servedFallback = false;
+	const site = await preview({
+		preview: { host: '127.0.0.1', port: 0 },
+		plugins: [{
+			name: 'missing-decoder',
+			configurePreviewServer(server) {
+				server.middlewares.use((request, response, next) => {
+					if (deployed && request.url === '/sw.js') {
+						response.setHeader('Content-Type', 'text/javascript');
+						response.end(update);
+						return;
+					}
+
+					if (!missing || !request.url.startsWith('/assets/decoder-')) return next();
+
+					servedFallback = true;
+					response.setHeader('Content-Type', 'text/html');
+					response.end('<html>Missing file</html>');
+				});
+			},
+		}],
+	});
+
+	t.after(() => site.close());
+
+	const page = await pageFor(t, { viewport: { width: 360, height: 800 } });
+	const start = site.resolvedUrls.local[0];
+	await page.goto(start);
+	await page.waitForFunction(() => navigator.serviceWorker.controller);
+	assert.ok(await page.isHidden('#update'));
+	deployed = true;
+	missing = true;
+	await page.evaluate(async () => {
+		const registration = await navigator.serviceWorker.ready;
+		registration.onupdatefound = () => {
+			window.updateWorker = registration.installing;
+		};
+
+		await registration.update();
+	});
+
+	await page.waitForFunction(() => window.updateWorker?.state === 'redundant');
+	assert.ok(servedFallback);
+	assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).waiting === null), true);
+	assert.ok(await page.isHidden('#update'));
+
+	missing = false;
+	await page.evaluate(async () => {
+		await (await navigator.serviceWorker.ready).update();
+	});
+
+	await page.waitForSelector('#update');
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	await page.click('#update-later');
+	assert.ok(await page.isHidden('#update'));
+
+	const popup = page.waitForEvent('popup');
+	await page.evaluate(() => window.open('./'));
+
+	const other = await popup;
+	await other.waitForSelector('#update');
+
+	const guest = await pageFor(t);
+	await guest.goto(await readCode(other));
+	await paste(other, await readCode(guest));
+	await other.waitForSelector('#room');
+	assert.ok(await other.isHidden('#update'));
+	await page.reload();
+	await page.click('#update-now');
+	await page.getByText(/Close other Peero tabs/).waitFor();
+	await other.fill('#message', 'Still connected');
+	await other.click('#composer .primary');
+	await guest.getByText('Still connected', { exact: true }).waitFor();
+	await other.click('#leave');
+	await other.click('#confirm a');
+	await other.waitForSelector('#update');
+	await other.close();
+
+	const reload = page.waitForEvent('load');
+	await page.click('#update-now');
+	await reload;
+	await page.waitForSelector('#enlarge:enabled');
+	assert.ok(await page.isHidden('#update'));
+	assert.ok(await page.evaluate(async () => (await caches.keys()).some((name) => name.includes(':next-'))));
+});
+
 async function chooseTheme(page, theme) {
 	await page.click('#appearance');
 
@@ -1485,6 +1622,12 @@ test('a tab-only STUN choice cannot silently replace or remove another tab’s s
 test('blocked storage keeps appearance and STUN usable without promising persistence', async (t) => {
 	const page = await pageFor(t);
 	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'serviceWorker', {
+			get() {
+				throw new DOMException('Storage blocked', 'SecurityError');
+			},
+		});
+
 		Object.defineProperty(window, 'localStorage', {
 			get() {
 				throw new DOMException('Storage blocked', 'SecurityError');

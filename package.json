@@ -8,8 +8,9 @@
 		"start": "npm run dev",
 		"dev": "vite --host 127.0.0.1",
 		"dev:tunnel": "node scripts/tunnel.js",
-		"build": "vite build --base ./",
+		"build": "vite build --base ./ && node scripts/build-worker.js",
 		"preview": "vite preview --host 127.0.0.1",
+		"preview:tunnel": "node scripts/tunnel.js --preview",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
 		"test": "npm run build && node --test"

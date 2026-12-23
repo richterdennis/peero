@@ -5,7 +5,7 @@ import QRCode from 'qrcode';
 // In tunnel mode the desktop can load over loopback while both QR codes use HTTPS.
 const base =
 	document.querySelector('meta[name="peero-origin"]')?.content
-	?? location.origin + location.pathname;
+	?? location.origin + location.pathname.replace(/\/index\.html$/, '/');
 
 export function readLink(link) {
 	return decode(base, link);

@@ -37,6 +37,7 @@ import { sessionId, maxLinkLength } from './pairing/codec.js';
 import { watch } from './pairing/connection.js';
 import { dialog, setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
 import { setupAppearance } from './ui/appearance.js';
+import { setupOffline } from './offline/updates.js';
 
 const $ = (selector) => document.querySelector(selector);
 let peer, session, link, disposeSession, toastTimer, stun, recovery;
@@ -76,6 +77,13 @@ createIcons({
 });
 
 setupAppearance(notify);
+
+// The development tunnel injects a temporary origin and serves live builds.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !$('meta[name="peero-origin"]')) {
+	setupOffline().catch((error) => {
+		console.warn('Peero offline setup failed', error);
+	});
+}
 
 function notify(text) {
 	clearTimeout(toastTimer);

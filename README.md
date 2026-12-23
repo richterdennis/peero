@@ -18,6 +18,16 @@ Peero follows your system’s light or dark theme. Open **Appearance** next to *
 
 **No camera?** Copy the invite from Device A and send it privately to Device B. Choose **Paste invite link** on Device B, then copy its reply back to the original tab on Device A and choose **Paste reply**. You can mix scans and pasted links.
 
+## Install and use offline
+
+Installation is optional. In Chrome on Android, open Peero and choose **Add to Home screen → Install** from the browser menu. On desktop, look for the install icon in the address bar.
+
+When an update is ready, the connection screen offers **Update now** or **Later**. Finish any chats and close other Peero tabs and windows before updating. Updating reloads Peero and generates a new invite. If you choose **Later**, the update can still activate automatically once all Peero windows and tabs close.
+
+On Android, tapping an invite in your camera app can open the installed Peero app if the link belongs to the same site and installation path. Some camera apps open a browser directly. For a reconnection code, use Peero’s scanner in the original chat.
+
+Open Peero online once on each device and let it finish downloading. The production site caches the app, fonts and QR scanner in the browser. As long as that cache remains available, you can reopen Peero and share files on the same local network without internet access. Leave external STUN servers disabled for offline use. The cache contains no chats or shared files.
+
 ## Send and save files
 
 Drop files into the chat or select them with the paperclip. You can keep chatting while a file transfers. Tap an image preview to enlarge it.
@@ -79,13 +89,19 @@ npm run dev
 
 Open the printed local URL in two tabs to try pairing on one computer. To test with a phone, run `npm run dev:tunnel` instead. The command checks that the public HTTPS address serves Peero before printing the links. Open the computer link and scan its invite on the phone.
 
-If the public hostname does not resolve, the command retries for up to two minutes. If it times out, try again later. You can still use `npm run dev` for local testing.
+To test the PWA, run `npm run preview:tunnel` and open the printed HTTPS URL on both devices. Keep the command running. It rebuilds the production app and service worker when you edit files, keeping the same URL and installation. After a rebuild, finish any chats, reload Peero on each device and choose **Update now**. Restarting the command creates a new address.
+
+To test offline use without stopping the tunnel, keep both devices on the same local network and disconnect that network from the internet after Peero has finished downloading. Reopen Peero and try pairing.
+
+Both tunnel commands retry for up to two minutes if the public hostname does not resolve. If a command times out, try again later. You can still use `npm run dev` for local testing.
 
 The tunnel command downloads a checksum-verified Cloudflare client unless you provide one through `CLOUDFLARED_PATH`. Anyone with the temporary public URL can load the app until you stop the command with Ctrl+C. The tunnel serves the site only. The devices still need a direct WebRTC connection.
 
 ## Self-hosting
 
 Run `npm run build` and serve the contents of `dist/` on any static HTTPS host. Peero works at the domain root or under a path such as `/peero/` with a trailing slash. No backend or environment variables are required.
+
+Serve the built files unchanged. Peero verifies their contents before saving an offline update. Automatic HTML rewriting or script injection by a host can prevent offline installation.
 
 The [GitHub Pages workflow](.github/workflows/deploy.yml) is one example of deploying the tested build.
 

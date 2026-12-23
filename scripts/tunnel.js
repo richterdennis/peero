@@ -1,18 +1,22 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { extname } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { build } from 'vite';
 import { cloudflared } from './cloudflared.js';
+import { buildWorker } from './build-worker.js';
 
 const executable = await cloudflared();
+const preview = process.argv.includes('--preview');
 const types = {
 	'.html': 'text/html; charset=utf-8',
 	'.css': 'text/css',
 	'.js': 'text/javascript',
 	'.svg': 'image/svg+xml',
+	'.png': 'image/png',
+	'.webmanifest': 'application/manifest+json',
 	'.woff2': 'font/woff2',
 };
 
@@ -20,6 +24,7 @@ const types = {
 let assets = new Map();
 const ready = Promise.withResolvers();
 
+const publicFiles = ['mark.svg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 const watcher = await build({
 	base: './',
 	logLevel: 'error',
@@ -27,6 +32,10 @@ const watcher = await build({
 	plugins: [
 		{
 			name: 'peero-tunnel',
+			buildStart() {
+				for (const file of publicFiles) this.addWatchFile(resolve('public', file));
+				if (preview) this.addWatchFile(resolve('src/offline/worker.js'));
+			},
 			generateBundle: {
 				order: 'post',
 				async handler(_, bundle) {
@@ -40,13 +49,18 @@ const watcher = await build({
 						}
 					}
 
-					next.set('/mark.svg', await readFile('public/mark.svg'));
+					for (const file of publicFiles) {
+						next.set(`/${file}`, await readFile(`public/${file}`));
+					}
+
 					if (!next.has('/index.html')) throw Error('Missing Peero index');
 
+					if (preview) next.set('/sw.js', await buildWorker(next));
+
 					if (assets.size) {
-						console.log(
-							'Rebuilt. Refresh both devices to use the new version.',
-						);
+						console.log(preview
+							? 'Rebuilt. Reload Peero on each device to check for updates.'
+							: 'Rebuilt. Refresh both devices to use the new version.');
 					}
 
 					assets = next;
@@ -81,7 +95,7 @@ const server = createServer((req, res) => {
 
 	const content = assets.get(file);
 
-	if (file === '/index.html' && address) {
+	if (!preview && file === '/index.html' && address) {
 		return res.end(
 			String(content).replace(
 				'<head>',
@@ -128,14 +142,19 @@ async function checkPublicSite(origin, url) {
 			});
 
 			const html = await response.text();
-			if (response.ok && html.includes(`<meta name="peero-origin" content="${url}/">`)) {
-				console.log([
-					'',
-					`Open on this computer: ${origin}/`,
-					`Public URL used by the QR code: ${url}/`,
-					'',
-					'Press Ctrl+C to stop sharing.',
-				].join('\n'));
+			const expected = preview
+				? html === assets.get('/index.html').toString()
+				: html.includes(`<meta name="peero-origin" content="${url}/">`);
+
+			if (response.ok && expected) {
+				const links = preview
+					? [`Open on both devices to test the PWA: ${url}/`]
+					: [
+							`Open on this computer: ${origin}/`,
+							`Public URL used by the QR code: ${url}/`,
+						];
+
+				console.log(['', ...links, '', 'Press Ctrl+C to stop sharing.'].join('\n'));
 
 				return;
 			}
@@ -166,6 +185,7 @@ async function checkPublicSite(origin, url) {
 
 try {
 	await ready.promise;
+
 	await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
 
 	const origin = `http://127.0.0.1:${server.address().port}`;

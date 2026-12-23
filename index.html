@@ -19,6 +19,8 @@
 		</script>
 		<meta name="referrer" content="no-referrer">
 		<link rel="icon" href="./mark.svg">
+		<link rel="manifest" href="./manifest.webmanifest">
+		<link rel="apple-touch-icon" href="./icon-192.png">
 		<title>Peero · Direct sharing</title>
 		<script type="module" src="./src/main.js"></script>
 	</head>
@@ -54,6 +56,16 @@
 				<i data-lucide="circle-help"></i>How it works
 			</button>
 		</header>
+		<aside
+			id="update"
+			class="card"
+			aria-label="Peero update"
+			hidden
+		>
+			<strong role="status">A new version of Peero is ready.</strong>
+			<button id="update-later">Later</button>
+			<button class="primary" id="update-now">Update now</button>
+		</aside>
 		<main>
 			<button
 				id="back-chat"

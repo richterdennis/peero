@@ -1,3 +1,42 @@
+#update {
+	display: none;
+	width: min(440px, calc(100% - 32px));
+	margin: 0 auto var(--space-3);
+	padding: var(--space-2);
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-1);
+	flex-wrap: wrap;
+	font-size: 14px;
+	color: var(--accent);
+}
+
+body:has(#pair:not([hidden]) .connection-info:not([hidden]) #switch-mode:not([hidden])) #update {
+	display: flex;
+}
+
+#update strong {
+	flex: 1 1 180px;
+	padding: var(--space-2);
+}
+
+#update button {
+	width: auto;
+	min-height: 44px;
+	font-size: 14px;
+}
+
+@media (max-width: 460px) {
+	#update strong {
+		flex-basis: 100%;
+		text-align: center;
+	}
+
+	#update button {
+		flex: 1;
+	}
+}
+
 .connection-info,
 .pairing {
 	width: 100%;
