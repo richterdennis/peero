@@ -1,4 +1,5 @@
 import { action, fileInfo, images } from './chat.js';
+import { openDestination } from './folder.js';
 
 const MiB = 1024 ** 2;
 const threshold = 50 * MiB;
@@ -31,8 +32,14 @@ function fileRow(entry, mine, name, size) {
 	bar.setAttribute('aria-label', name);
 	row.item.insertBefore(bar, actions);
 
-	function buttons(options) {
+	function buttons(options, hint) {
 		actions.replaceChildren();
+		if (hint) {
+			const note = document.createElement('p');
+			note.textContent = hint;
+			actions.append(note);
+		}
+
 		for (const [label, handler] of Object.entries(options)) {
 			actions.append(action(label, handler));
 		}
@@ -78,8 +85,9 @@ function fileRow(entry, mine, name, size) {
 export function transfers(entry, send, changed) {
 	const queue = [];
 	const urls = [];
-	const downloads = new Set();
-	let outgoing, incoming;
+	const downloads = new Map();
+	let outgoing, incoming, folder;
+	let savingEarlier = false;
 	let buffered = 0;
 
 	function objectUrl(blob) {
@@ -186,47 +194,112 @@ export function transfers(entry, send, changed) {
 		send({ type: 'pull', id: job.id, offset: job.done });
 	}
 
-	async function accept(job) {
+	async function accept(job, directory) {
+		job.waiting = false;
 		job.row.buttons({});
-		job.row.update('Choose a save location');
+		job.row.update(directory ? 'Preparing to save…' : 'Choose a save location');
 
 		try {
-			const handle = await window.showSaveFilePicker({
-				suggestedName: job.name,
-			});
+			let writer;
+			if (directory) {
+				writer = await openDestination(directory, job.name);
+				job.destination = writer.handle;
+			}
+			else {
+				const handle = await window.showSaveFilePicker({ suggestedName: job.name });
+				if (job !== incoming) return;
 
-			if (job !== incoming) return;
+				writer = await handle.createWritable();
+			}
 
-			const writer = await handle.createWritable();
 			if (job !== incoming) return await writer.abort();
 
 			job.writer = writer;
 		}
 		catch (error) {
+			if (job !== incoming) return;
+			if (directory) return offerManualSave(job, 'Could not write to the destination folder. Choose another folder or save this file separately.');
 			if (error.name === 'AbortError') return end(job, 'Declined', 'declined');
 			return end(job, 'Could not open file', 'failed');
 		}
+
+		if (!job.size) return finishSave(job);
 
 		job.row.buttons({ Cancel: () => end(job, 'Canceled', 'canceled') });
 		request(job);
 	}
 
-	function saveInMemory(job) {
+	async function saveBlob(directory, name, blob) {
+		const writer = await openDestination(directory, name);
+		try {
+			await writer.write(blob);
+			await writer.close();
+			return writer.handle;
+		}
+		catch (error) {
+			await writer.abort();
+			throw error;
+		}
+	}
+
+	async function saveInMemory(job) {
+		const blob = new Blob(job.parts, { type: 'application/octet-stream' });
+		// The folder picker can finish while this file is already in transit.
+		if (folder) {
+			job.finalizing = true;
+			changed();
+			job.row.finish('Finishing save…');
+			try {
+				job.destination = await saveBlob(folder, job.name, blob);
+			}
+			catch {
+				// Keep the received bytes available for a manual download.
+			}
+
+			if (job.destination) return saved(job);
+			if (!job.row.item.isConnected) return;
+		}
+
 		const link = action('Save file');
-		link.href = objectUrl(
-			new Blob(job.parts, { type: 'application/octet-stream' }),
-		);
+		link.href = objectUrl(blob);
 		link.download = job.name;
-		downloads.add(link.href);
+		downloads.set(link.href, { blob, name: job.name, row: job.row });
 		link.onclick = () => {
 			downloads.delete(link.href);
 			changed();
 		};
 
 		buffered += job.size;
-		end(job, 'Received', 'received');
+		end(job, job.finalizing ? 'Folder save failed · Save manually' : 'Received', 'received');
 		job.row.actions.append(link);
 		job.row.thumbnail(link.href, job.name, { onDownload: link.onclick });
+	}
+
+	async function saveAll(directory) {
+		let saved = 0, failed = 0;
+		savingEarlier = true;
+		changed();
+		for (const [url, { name, blob, row }] of [...downloads]) {
+			if (directory !== folder) break;
+			if (!downloads.has(url)) continue;
+
+			try {
+				row.update('Saving…');
+
+				const handle = await saveBlob(directory, name, blob);
+				downloads.delete(url);
+				row.update(savedLabel(handle, name));
+				saved++;
+			}
+			catch {
+				row.update('Save failed');
+				failed++;
+			}
+		}
+
+		savingEarlier = false;
+		changed();
+		return { saved, failed };
 	}
 
 	function offer({ id, size, name }) {
@@ -252,14 +325,24 @@ export function transfers(entry, send, changed) {
 			parts: [],
 			row: fileRow(entry, false, safe, size),
 		});
-		if (!size) return saveInMemory(job);
 
 		changed();
+
+		if (folder) return accept(job, folder);
+		if (!size) return saveInMemory(job);
+
 		if (size < threshold && buffered + size <= memoryBudget) {
 			job.row.buttons({ Cancel: () => end(job, 'Canceled', 'canceled') });
 			return request(job);
 		}
 
+		const hint = size >= threshold
+			? `Files of ${threshold / MiB} MiB or more are saved directly to disk.`
+			: `This file would exceed the chat’s ${memoryBudget / MiB} MiB memory limit. Save it directly to disk to receive it.`;
+		offerManualSave(job, hint);
+	}
+
+	function offerManualSave(job, hint) {
 		if (typeof window.showSaveFilePicker !== 'function') {
 			return end(
 				job,
@@ -268,11 +351,12 @@ export function transfers(entry, send, changed) {
 			);
 		}
 
+		job.waiting = true;
 		job.row.update('Incoming file');
 		job.row.buttons({
 			'Accept & save': () => accept(job),
 			'Decline': () => end(job, 'Declined', 'declined'),
-		});
+		}, hint);
 	}
 
 	async function receive(data) {
@@ -305,20 +389,46 @@ export function transfers(entry, send, changed) {
 		if (job.done < job.size) return request(job);
 		if (!job.writer) return saveInMemory(job);
 
+		return finishSave(job);
+	}
+
+	function savedLabel(handle, name) {
+		return handle && handle.name !== name ? `Saved as ${handle.name}` : 'Saved to disk';
+	}
+
+	async function finishSave(job) {
 		// All bytes are local. Only the writer can determine the final result.
 		job.finalizing = true;
 		changed();
 		job.row.finish('Finishing save…');
 		try {
 			await job.writer.close();
-			end(job, 'Saved to disk', 'saved');
 		}
 		catch {
-			end(job, 'Save failed', 'failed');
+			return end(job, 'Save failed', 'failed');
+		}
+
+		return saved(job);
+	}
+
+	async function saved(job) {
+		end(job, savedLabel(job.destination, job.name), 'saved');
+		if (job.destination && job.size < threshold && images.test(job.name)) {
+			// A preview failure cannot change the result of a completed write.
+			const file = await job.destination.getFile().catch(() => null);
+			if (file && job.row.item.isConnected) job.row.thumbnail(objectUrl(file), file.name);
 		}
 	}
 
 	return {
+		setFolder(directory) {
+			folder = directory;
+			if (folder && incoming?.waiting) accept(incoming, folder);
+		},
+		saveAll,
+		get savingEarlier() {
+			return savingEarlier;
+		},
 		get active() {
 			return !!(outgoing || (incoming && !incoming.finalizing));
 		},
@@ -350,6 +460,8 @@ export function transfers(entry, send, changed) {
 			}
 		},
 		dispose() {
+			folder = null;
+			downloads.clear();
 			for (const url of urls) URL.revokeObjectURL(url);
 		},
 		close() {

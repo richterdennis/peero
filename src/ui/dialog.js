@@ -7,6 +7,7 @@ import {
 	Image as ImageIcon,
 	QrCode,
 	Unplug,
+	FolderOpen,
 } from 'lucide';
 import { scan } from './scanner.js';
 
@@ -16,13 +17,14 @@ export const dialog = $('dialog');
 const video = $('video');
 let current;
 const dialogIcons = {
-	scanner: ScanLine,
-	stun: MonitorSmartphone,
-	manual: ClipboardPaste,
-	info: CircleHelp,
-	viewer: ImageIcon,
-	large: QrCode,
-	confirm: Unplug,
+	'scanner': ScanLine,
+	'stun': MonitorSmartphone,
+	'manual': ClipboardPaste,
+	'info': CircleHelp,
+	'viewer': ImageIcon,
+	'large': QrCode,
+	'confirm': Unplug,
+	'save-all': FolderOpen,
 };
 
 export function show(selector, title) {

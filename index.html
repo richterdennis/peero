@@ -187,6 +187,13 @@
 							<i data-lucide="unplug"></i><span>Disconnect</span>
 						</button>
 					</div>
+					<div id="destination" hidden>
+						<button id="choose-folder" title="Choose a destination folder">
+							<i data-lucide="folder-open"></i><span>Set destination folder</span>
+						</button>
+						<small>Auto-save incoming files</small>
+						<button id="unset-folder" hidden>Unset folder</button>
+					</div>
 					<div id="feed" role="log">
 						<div id="empty">
 							<i data-lucide="folder-up"></i>
@@ -313,8 +320,14 @@
 				<details>
 					<summary>How are my files handled?</summary>
 					<p>
-						Only pair with someone you trust. WebRTC encrypts transfers between
-						browsers. Smaller files use up to 100 MiB of memory per session.
+						Choose Set destination folder in a trusted chat to automatically save
+						incoming files, including pending offers. Save all also copies earlier
+						files you haven’t downloaded. Unset folder stops automatic saving
+						for the next file.
+					</p>
+					<p>
+						Without a folder, Peero keeps up to 100 MiB of received files in this chat.
+						Saving a copy leaves the original in the chat until the session ends.
 					</p>
 					<p>
 						For files of 50 MiB or more, or when a transfer would exceed the 100
@@ -394,6 +407,17 @@
 				alt="Pairing QR code"
 				data-title="Pairing QR code"
 			>
+			<section
+				id="save-all"
+				data-title="Save earlier files?"
+				hidden
+			>
+				<p></p>
+				<div>
+					<button class="outline">Not now</button>
+					<button class="action">Save all</button>
+				</div>
+			</section>
 			<section
 				id="confirm"
 				data-title="End this session?"

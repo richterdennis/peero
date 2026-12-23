@@ -20,12 +20,24 @@ The two scans let each browser tell the other how to connect without a signaling
 
 Drop files into the chat or select them with the paperclip. You can keep chatting while a file transfers. Tap an image preview to enlarge it.
 
+### Optional destination folder
+
+On the receiving device, choose **Set destination folder** in the chat and grant write access. Use a dedicated folder and only enable this for a trusted peer. Peero automatically saves new files and any pending **Accept & save** offer, including large files. Existing names get numbered copies such as `photo (1).jpg`. Images under 50 MiB can still appear in chat.
+
+If earlier files are waiting in chat, choose **Save all** to copy them into the folder or **Not now** to skip them. Peero excludes files for which you already requested a download. It cannot verify whether those browser downloads finished.
+
+Select the folder name to change it or **Unset folder** to stop automatic saving. A file already being written finishes in its original folder. Peero forgets the folder when you leave the chat or reload the page.
+
+### Without a destination folder
+
 | What happens on the receiving device | When |
 | --- | --- |
 | The file arrives in memory. Choose **Save file** to keep it. | The file is under 50 MiB and fits within the session’s 100 MiB receive budget. |
 | Peero asks you to **Accept & save** or **Decline**. Accepted files stream directly to disk. | The file is 50 MiB or larger, or would exceed the remaining receive budget. |
 
-For direct-to-disk transfers, use desktop Chrome or Edge on the receiving device. If the browser lacks a compatible save picker, Peero skips the file and keeps the chat open. Streamed files have no size limit imposed by Peero and do not appear as image previews.
+**Save file** downloads a copy. The file remains available in chat and counts toward the receive budget until the session ends. For example, after receiving 95 MiB in memory, a 10 MiB photo needs **Accept & save**. A 5 MiB photo still fits.
+
+For folder selection and direct-to-disk transfers, use desktop Chrome or Edge on the receiving device. If the browser lacks a compatible save picker, Peero skips files requiring direct saving and keeps the chat open. Peero imposes no size limit on streamed files.
 
 **Delivered** means the file reached the receiving tab. **Saved by peer** means the streamed file finished saving. Saving an in-memory file keeps its original in the tab and does not restore the receive budget.
 

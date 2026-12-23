@@ -108,6 +108,44 @@ main:has(#room:not([hidden])) {
 	margin: var(--space-3) auto;
 }
 
+#destination {
+	display: flex;
+	align-items: center;
+	flex: none;
+	gap: var(--space-2);
+	padding-inline: var(--space-2);
+	border-bottom: 1px solid var(--line);
+	background: #faf8ff;
+	color: var(--accent);
+}
+
+#destination button {
+	min-width: 0;
+	font-size: 13px;
+	padding-inline: var(--space-2);
+}
+
+#choose-folder span {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#destination small {
+	color: var(--muted);
+}
+
+#unset-folder {
+	margin-left: auto;
+	flex: none;
+}
+
+@media (max-width: 480px) {
+	#destination small {
+		display: none;
+	}
+}
+
 #feed {
 	flex: 1;
 	min-height: 0;
@@ -205,6 +243,12 @@ time {
 	margin-top: var(--space-2);
 }
 
+.actions p {
+	flex-basis: 100%;
+	max-width: 36ch;
+	font-size: 13px;
+}
+
 .action {
 	display: inline-flex;
 	font-size: 13px;
@@ -218,17 +262,19 @@ time {
 	height: 16px;
 }
 
-.actions button:first-child:not(:last-child),
+.actions button:first-of-type:not(:last-child),
 .actions [download],
-#viewer a {
+#viewer a,
+#save-all .action {
 	background: var(--violet);
 	border-color: var(--violet);
 	color: white;
 }
 
-.actions button:first-child:not(:last-child):hover,
+.actions button:first-of-type:not(:last-child):hover,
 .actions [download]:hover,
-#viewer a:hover {
+#viewer a:hover,
+#save-all .action:hover {
 	background: #5220be;
 }
 

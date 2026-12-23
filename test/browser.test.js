@@ -1136,6 +1136,7 @@ async function checkStreaming(sender, receiver) {
 	});
 
 	await receiver.getByText('Peer · Incoming file').waitFor();
+	await receiver.locator('#feed').getByText('Files of 50 MiB or more', { exact: false }).waitFor();
 	await receiver.click('#leave');
 	assert.match(await receiver.innerText('#confirm p'), /Unfinished file transfers/);
 	await receiver.click('#cancel');
@@ -1386,6 +1387,218 @@ async function dropFiles(page, files) {
 }
 
 const MiB = 1024 ** 2;
+
+async function useTestFolder(page) {
+	await page.evaluate(async () => {
+		const root = await navigator.storage.getDirectory();
+		window.folder = await root.getDirectoryHandle('Photos', { create: true });
+		window.showDirectoryPicker = async ({ mode }) => {
+			if (mode !== 'readwrite') throw Error();
+
+			return window.folder;
+		};
+	});
+}
+
+test('choosing a folder during a buffered transfer also saves the in-flight file', async (t) => {
+	const { host, guest } = await pair(t);
+	await useTestFolder(guest);
+	await host.evaluate(() => {
+		const send = RTCDataChannel.prototype.send;
+		RTCDataChannel.prototype.send = function (data) {
+			if (data instanceof Uint8Array) {
+				window.releaseFile = () => send.call(this, data);
+				return;
+			}
+
+			send.call(this, data);
+		};
+	});
+
+	await dropFiles(host, [['started.txt', 42]]);
+	await host.waitForFunction(() => !!window.releaseFile);
+	await guest.click('#choose-folder');
+	await guest.waitForSelector('#unset-folder');
+	await host.evaluate(() => window.releaseFile());
+	await host.getByText('You · Saved by peer').waitFor();
+	assert.equal(await guest.evaluate(async () => {
+		const handle = await window.folder.getFileHandle('started.txt');
+		return (await handle.getFile()).size;
+	}), 42);
+
+	assert.ok(await guest.isHidden('#save-all'));
+});
+
+test('canceling a folder transfer leaves a pre-existing empty file alone', async (t) => {
+	const { host, guest } = await pair(t);
+	await useTestFolder(guest);
+	await guest.evaluate(async () => {
+		await window.folder.getFileHandle('same.txt', { create: true });
+
+		const open = FileSystemFileHandle.prototype.createWritable;
+		FileSystemFileHandle.prototype.createWritable = async function () {
+			const writer = await open.call(this);
+			writer.write = () => new Promise((resolve) => {
+				window.completeWrite = resolve;
+			});
+
+			return writer;
+		};
+	});
+
+	await guest.click('#choose-folder');
+	await guest.waitForSelector('#unset-folder');
+	await dropFiles(host, [['same.txt', 128]]);
+	await guest.waitForFunction(() => !!window.completeWrite);
+	await guest.click('#unset-folder');
+	await guest.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await guest.evaluate(() => window.completeWrite());
+	await host.getByText('You · Canceled by peer').waitFor();
+	await guest.waitForFunction(async () => {
+		const names = [];
+		for await (const name of window.folder.keys()) names.push(name);
+		return names.length === 1 && names[0] === 'same.txt';
+	});
+
+	await dropFiles(host, [['next.txt', 16]]);
+	await guest.waitForSelector('[download="next.txt"]');
+});
+
+test('failed folder writes remove empty placeholders and preserve external edits', async (t) => {
+	const { host, guest } = await pair(t);
+	await useTestFolder(guest);
+	await guest.evaluate(() => {
+		const open = FileSystemFileHandle.prototype.createWritable;
+		FileSystemFileHandle.prototype.createWritable = async function () {
+			const writer = await open.call(this);
+			writer.write = async () => {
+				if (this.name === 'edited.txt') {
+					const other = await open.call(this);
+					await other.write('Keep me');
+					await other.close();
+				}
+
+				throw new Error('Write failed');
+			};
+
+			return writer;
+		};
+	});
+
+	await guest.click('#choose-folder');
+	await guest.waitForSelector('#unset-folder');
+	await dropFiles(host, [['failed.txt', 100], ['edited.txt', 100]]);
+	await guest.getByText('Peer · Write failed').nth(1).waitFor();
+	await guest.waitForFunction(async () => {
+		for await (const name of window.folder.keys()) {
+			if (name === 'failed.txt') return false;
+		}
+
+		return true;
+	});
+
+	assert.equal(await guest.evaluate(async () => {
+		const handle = await window.folder.getFileHandle('edited.txt');
+		return (await handle.getFile()).text();
+	}), 'Keep me');
+});
+
+test('a folder takes pending and new transfers and can save earlier files without overwrites', async (t) => {
+	const { host, guest } = await pair(t);
+	await useTestFolder(guest);
+	await guest.evaluate(async () => {
+		const file = await window.folder.getFileHandle('old.txt', { create: true });
+		const writer = await file.createWritable();
+		await writer.write('original');
+		await writer.close();
+	});
+
+	await host.setInputFiles('#files', ['manual.txt', 'old.txt', 'other.txt'].map((name) => ({
+		name,
+		mimeType: 'text/plain',
+		buffer: Buffer.from(name),
+	})));
+
+	await guest.locator('#feed a[download]').nth(2).waitFor();
+
+	const download = guest.waitForEvent('download');
+	await guest.click('[download="manual.txt"]');
+	await (await download).path();
+	await dropFiles(host, [['pending.bin', 50 * MiB], ['empty.txt', 0]]);
+	await guest.getByText('Accept & save').waitFor();
+	await guest.click('#choose-folder');
+	await guest.waitForSelector('#save-all');
+	assert.match(await guest.innerText('#save-all p'), /2 earlier files/);
+	assert.ok(await guest.getByText('Accept & save').isHidden());
+	await guest.click('#save-all .action');
+	await guest.getByText('Saved as old (1).txt', { exact: false }).waitFor();
+	await host.getByText('You · Saved by peer').nth(1).waitFor({ timeout: 60000 });
+	assert.match(await guest.innerText('#choose-folder'), /Photos/);
+
+	const files = await guest.evaluate(async () => {
+		const results = {};
+		for await (const [name, handle] of window.folder) {
+			const file = await handle.getFile();
+			results[name] = file.size > 100 ? file.size : await file.text();
+		}
+
+		return results;
+	});
+	assert.deepEqual(files, {
+		'old.txt': 'original',
+		'old (1).txt': 'old.txt',
+		'other.txt': 'other.txt',
+		'empty.txt': '',
+		'pending.bin': 50 * MiB,
+	});
+
+	const photo = await host.locator('.brand img').screenshot();
+	await host.setInputFiles('#files', { name: 'new.png', mimeType: 'image/png', buffer: photo });
+	await guest.getByRole('button', { name: 'View new.png' }).waitFor();
+	await guest.click('#unset-folder');
+	await dropFiles(host, [['manual-again.txt', 7]]);
+	await guest.waitForSelector('[download="manual-again.txt"]');
+	await guest.click('#choose-folder');
+	await guest.waitForSelector('#save-all');
+	assert.match(await guest.innerText('#save-all p'), /the earlier file/);
+	await guest.click('#save-all .outline');
+	assert.ok(await guest.isVisible('[download="manual-again.txt"]'));
+	await dropFiles(host, [['after-skip.txt', 8]]);
+	await host.getByText('You · Saved by peer').nth(3).waitFor();
+	assert.deepEqual(await guest.evaluate(async () => {
+		const names = [];
+		for await (const name of window.folder.keys()) names.push(name);
+		return [names.includes('manual-again.txt'), names.includes('after-skip.txt')];
+	}), [false, true]);
+});
+
+test('denied folder access leaves earlier files available and allows retrying a pending file', async (t) => {
+	const { host, guest } = await pair(t);
+	await useTestFolder(guest);
+	await dropFiles(host, [['before.txt', 4]]);
+	await guest.waitForSelector('[download="before.txt"]');
+	await guest.evaluate(() => {
+		window.showDirectoryPicker = async () => ({
+			name: 'Read only',
+			async getFileHandle() {
+				throw new DOMException('Denied', 'NotAllowedError');
+			},
+		});
+	});
+
+	await guest.click('#choose-folder');
+	await guest.click('#save-all .action');
+	await guest.getByText('Peer · Save failed').waitFor();
+	assert.ok(await guest.isVisible('[download="before.txt"]'));
+	await dropFiles(host, [['pending.txt', 3]]);
+	await guest.getByText('Accept & save').waitFor();
+	await useTestFolder(guest);
+	await guest.click('#choose-folder');
+	await guest.click('#save-all .action');
+	await guest.getByText('Peer · Saved to disk').nth(1).waitFor();
+	await host.getByText('You · Saved by peer').waitFor();
+});
+
 test('disconnect during finalization preserves a successful local save', async (t) => {
 	const { host, guest } = await pair(t);
 	await guest.evaluate(() => {
@@ -1426,17 +1639,34 @@ test('disconnect during finalization preserves a successful local save', async (
 
 test('only bytes above the cumulative receive budget require approval', async (t) => {
 	const { host, guest } = await pair(t);
+	const photo = ['photo.jpg', 10 * MiB];
+	await dropFiles(host, [photo]);
+
+	const download = guest.waitForEvent('download');
+	await guest.getByText('Save file', { exact: true }).click();
+	await (await download).path();
+
 	await dropFiles(host, [
 		['a', 40 * MiB],
 		['b', 40 * MiB],
-		['c', 20 * MiB],
+		['c', 5 * MiB],
+		photo,
+		['fits', 5 * MiB],
 		['d', 1],
 	]);
 
 	await guest.getByText('Accept & save').waitFor({ timeout: 60000 });
-	assert.equal(await guest.getByText('Save file', { exact: true }).count(), 3);
+
+	const offer = guest.locator('article').filter({ hasText: 'Accept & save' });
+	assert.match(await offer.innerText(), /photo\.jpg/);
+	assert.match(await offer.innerText(), /100 MiB memory limit/);
+	assert.equal(await guest.getByText('Save file', { exact: true }).count(), 4);
 	await guest.getByText('Decline', { exact: true }).click();
 	await host.getByText('You · Declined').waitFor();
+	await offer.getByText('d', { exact: true }).waitFor();
+	assert.equal(await guest.getByText('Save file', { exact: true }).count(), 5);
+	await guest.getByText('Decline', { exact: true }).click();
+	assert.ok(await guest.locator('#feed').getByText('100 MiB memory limit', { exact: false }).isHidden());
 });
 
 test('simultaneous file transfers deliver the correct bytes both ways', async (t) => {

@@ -1,6 +1,7 @@
 import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { transfers } from './transfers.js';
+import { setupFolder } from './folder.js';
 
 export function share(channel, notify, copy, preview, refreshWarning) {
 	const { entry, showText, dispose } = chat(copy, preview);
@@ -12,6 +13,7 @@ export function share(channel, notify, copy, preview, refreshWarning) {
 	channel.binaryType = 'arraybuffer';
 
 	const transfer = transfers(entry, send, refreshWarning);
+	setupFolder(transfer, notify);
 
 	function send(data) {
 		if (channel.readyState !== 'open') return;
@@ -116,6 +118,7 @@ export function share(channel, notify, copy, preview, refreshWarning) {
 		leaveWarning() {
 			const warnings = [];
 			if (transfer.active) warnings.push('Unfinished file transfers will stop.');
+			if (transfer.savingEarlier) warnings.push('Leaving will stop the remaining folder saves.');
 			if (pending.size) warnings.push('Some messages may not have reached the other device.');
 			if (transfer.awaitingDownload) warnings.push('Save received files you want to keep before leaving.');
 			warnings.push('This chat will be cleared on this device.');

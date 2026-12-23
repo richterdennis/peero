@@ -161,11 +161,16 @@ dialog:where(:has(#scanner:not([hidden]))) {
 	background: white;
 }
 
-#confirm > div {
+#confirm > div,
+#save-all > div {
 	display: flex;
 	justify-content: flex-end;
 	gap: 12px;
 	margin-top: 4px;
+}
+
+#save-all p {
+	overflow-wrap: anywhere;
 }
 
 #confirm a {
