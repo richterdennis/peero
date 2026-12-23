@@ -18,6 +18,7 @@ const video = $('video');
 let current;
 const dialogIcons = {
 	'scanner': ScanLine,
+	'camera-lost': ScanLine,
 	'stun': MonitorSmartphone,
 	'manual': ClipboardPaste,
 	'info': CircleHelp,
@@ -193,13 +194,25 @@ export function setupPairingDialogs(accept, error) {
 				{ once: true },
 			);
 
+			function cameraLost() {
+				if (signal.aborted || !dialog.open) return;
+
+				const retrySignal = show('#camera-lost');
+				const retry = $('#retry-camera');
+				retry.addEventListener('click', () => openScanner(expected), { signal: retrySignal });
+				retry.focus();
+			}
+
+			const [track] = stream.getVideoTracks();
+			if (!track || track.readyState === 'ended') return cameraLost();
+
+			track.addEventListener('ended', cameraLost, { signal });
 			video.srcObject = stream;
 			await video.play();
 			if (signal.aborted || !dialog.open) return;
 
 			$('#camera-loading').hidden = true;
 
-			const track = stream.getVideoTracks()[0];
 			if (track.getCapabilities?.().focusMode?.includes('continuous')) {
 				await track
 					.applyConstraints({ advanced: [{ focusMode: 'continuous' }] })

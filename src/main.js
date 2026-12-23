@@ -41,6 +41,7 @@ import { setupAppearance } from './ui/appearance.js';
 const $ = (selector) => document.querySelector(selector);
 let peer, session, link, disposeSession, toastTimer, stun, recovery;
 let localOnly = false;
+let pairingAttempt = 0;
 createIcons({
 	icons: {
 		Globe,
@@ -266,6 +267,7 @@ function updateSavedStun(choice, previous, wasSaved) {
 }
 
 async function start(invite, lan = invite?.lan ?? true, edit = false) {
+	const attemptNumber = ++pairingAttempt;
 	let connection;
 	let storageWarning;
 	if (recovery) {
@@ -291,6 +293,12 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 		if (!connection) {
 			const wasSaved = !!saved && saved === address;
 			const choice = await chooseStunServer(createPeer, address ?? '', wasSaved);
+			// A newer invite can replace this dialog before its promise settles.
+			if (attemptNumber !== pairingAttempt) {
+				choice?.connection.close();
+				return;
+			}
+
 			if (!choice) {
 				if (!peer) return start();
 				return;

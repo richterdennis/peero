@@ -1590,6 +1590,32 @@ test('canceling a new STUN invite keeps the previous recovery actions available'
 	await guest.waitForSelector('#scan-invite');
 });
 
+test('a second STUN invite replaces an unanswered prompt without falling back to LAN', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await guest.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor() {
+				super({ iceServers: [] });
+			}
+		};
+	});
+
+	await host.goto(url);
+	await guest.goto((await readCode(host)).replace('#1o', '#1O'));
+	await guest.fill('#stun-url', 'stun:first.example');
+	await host.click('.brand');
+
+	const second = (await readCode(host)).replace('#1o', '#1O');
+	await guest.goto(second);
+	await guest.waitForFunction(() => !location.hash && !document.querySelector('#stun-url').value);
+	assert.ok(await guest.isVisible('#stun-url'));
+	await guest.fill('#stun-url', 'stun:second.example');
+	await guest.click('#stun button');
+	await guest.waitForSelector('#guest');
+	assert.equal(new URL(await readCode(guest)).hash.slice(3, 25), new URL(second).hash.slice(3, 25));
+});
+
 test('opening a different-network invite requires a local STUN choice', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t);
@@ -1811,6 +1837,37 @@ async function checkStreaming(sender, receiver) {
 		.getByText('You · Receiver needs Chrome or Edge with direct saving')
 		.waitFor();
 }
+
+test('losing the camera stops scanning and retry reads the same kind of QR code', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.goto(url);
+	await guest.click('#tab-b');
+	await guest.evaluate(() => {
+		navigator.mediaDevices.getUserMedia = async () => {
+			const canvas = document.createElement('canvas');
+			const stream = canvas.captureStream(10);
+			canvas.getContext('2d').fillRect(0, 0, 300, 150);
+			return stream;
+		};
+	});
+
+	await guest.click('#scan-invite');
+	await guest.waitForSelector('#camera-loading', { state: 'hidden' });
+	await guest.locator('video').evaluate((video) => {
+		const [track] = video.srcObject.getVideoTracks();
+		track.stop();
+		track.dispatchEvent(new Event('ended'));
+	});
+
+	assert.ok(await guest.isVisible('#camera-lost'));
+	assert.ok(await guest.locator('video').evaluate((video) => video.srcObject === null));
+	await scanCode(guest, host, '#retry-camera');
+	await guest.waitForSelector('#guest');
+	await paste(host, await readCode(guest));
+	await guest.waitForSelector('#room');
+});
 
 test('late camera permission cannot replace the reopened scanner', async (t) => {
 	const page = await pageFor(t);
