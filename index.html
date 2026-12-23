@@ -27,6 +27,11 @@
 			</button>
 		</header>
 		<main>
+			<button
+				id="back-chat"
+				class="outline"
+				hidden
+			><i data-lucide="arrow-left"></i>Back to chat</button>
 			<section id="pair">
 				<h1 id="title">Connect a device</h1>
 				<p id="subtitle">
@@ -186,6 +191,18 @@
 						<button class="outline" id="leave">
 							<i data-lucide="unplug"></i><span>Disconnect</span>
 						</button>
+					</div>
+					<div id="recovery" hidden>
+						<div role="status">
+							<p id="recovery-message">Keep Peero open on both devices.</p>
+							<p id="recovery-hint" hidden>Try reconnecting from the other device or use QR codes on both.</p>
+						</div>
+						<div>
+							<button id="reconnect" class="primary">
+								<i data-lucide="rotate-ccw"></i><span>Reconnect<span> from here</span></span>
+							</button>
+							<button id="resume-qr" class="outline"><i data-lucide="qr-code"></i><span>Use QR codes</span></button>
+						</div>
 					</div>
 					<div id="destination" hidden>
 						<button id="choose-folder" title="Choose a destination folder">

@@ -23,7 +23,7 @@ export function createPeer(stun) {
 }
 
 // Keep candidates separate so a fallback can wait without starting outbound ICE.
-function splitOffer({ sdp }) {
+function splitDescription({ type, sdp }) {
 	const candidates = [];
 	const lines = sdp.split('\r\n').filter((line) => {
 		if (line.startsWith('a=candidate:')) {
@@ -33,7 +33,7 @@ function splitOffer({ sdp }) {
 
 		return line !== 'a=end-of-candidates';
 	});
-	return { offer: { type: 'offer', sdp: lines.join('\r\n') }, candidates };
+	return { description: { type, sdp: lines.join('\r\n') }, candidates };
 }
 
 async function startChecks(peer, candidates) {
@@ -88,14 +88,36 @@ async function probe(peer, candidates, signal) {
 	await waitForIce(peer, 'iceconnectionstatechange', () => reached(peer) || peer.iceConnectionState === 'failed', 1200, signal);
 }
 
+// Exchange a fresh offer/answer over the working channel. Neither end probes
+// the standby route until recovery, so it can wait through a long suspension.
+export async function prepareRecovery(peer, attempt, link, signal) {
+	const { id, lan, offer } = attempt;
+	let candidates, reply;
+	if (link) {
+		const remote = readLink(link);
+		if (remote.id !== id || remote.lan !== lan || remote.description.type !== (offer ? 'offer' : 'answer')) throw Error();
+
+		const parts = splitDescription(lan ? lanDescription(remote.description) : remote.description);
+		await peer.setRemoteDescription(parts.description);
+		candidates = parts.candidates;
+	}
+
+	if (!link || offer) {
+		const description = await gather(peer, lan, signal);
+		reply = writeLink({ id, lan, description });
+	}
+
+	return { reply, start: candidates && (() => startChecks(peer, candidates)) };
+}
+
 export async function generate(peer, { offer, lan }, stun, signal) {
 	if (!offer) {
 		const channel = peer.createDataChannel('peero');
 		return { peer, channel, description: await gather(peer, lan, signal) };
 	}
 
-	const remote = splitOffer(lan ? lanDescription(offer) : offer);
-	await peer.setRemoteDescription(remote.offer);
+	const remote = splitDescription(lan ? lanDescription(offer) : offer);
+	await peer.setRemoteDescription(remote.description);
 
 	const active = { peer, description: await gather(peer, lan, signal) };
 	await probe(peer, remote.candidates, signal);
@@ -104,11 +126,13 @@ export async function generate(peer, { offer, lan }, stun, signal) {
 
 	// Keep the trial alive during fallback gathering. A late successful check
 	// can already have established a route at A, even before B's event fires.
-	const fallback = createPeer(lan ? undefined : stun);
+	const fallback = peer.getConfiguration().certificates?.length
+		? new RTCPeerConnection(peer.getConfiguration())
+		: createPeer(lan ? undefined : stun);
 	const cancel = () => fallback.close();
 	signal.addEventListener('abort', cancel, { once: true });
 	try {
-		await fallback.setRemoteDescription(remote.offer);
+		await fallback.setRemoteDescription(remote.description);
 
 		const description = await gather(fallback, lan, signal);
 		const checks = {};
@@ -133,8 +157,8 @@ export async function generate(peer, { offer, lan }, stun, signal) {
 	}
 }
 
-export function writeLink({ id, description, lan }) {
-	return encode(base, id, description, lan);
+export function writeLink({ id, description, lan, resume }) {
+	return encode(base, id, description, lan, resume);
 }
 
 export function draw(canvas, link) {

@@ -123,10 +123,22 @@ button[aria-busy="true"]::before {
 	height: 14px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-	.qr-spinner::before,
+#camera-loading::before,
+button[aria-busy="true"]::before,
+#status[aria-busy="true"]::before {
+	animation: spin 0.85s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
 	#camera-loading::before,
-	button[aria-busy="true"]::before {
+	button[aria-busy="true"]::before,
+	#status[aria-busy="true"]::before {
+		animation-duration: 2s;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.qr-spinner::before {
 		animation: spin 0.85s linear infinite;
 	}
 

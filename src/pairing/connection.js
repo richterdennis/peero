@@ -1,11 +1,28 @@
 import { collectChecks, connectionError, iceConnected, isLanCandidate } from './network.js';
 import { dialog, show, preview } from '../ui/dialog.js';
+import { session } from './session.js';
 import { share } from '../chat/share.js';
 
 const $ = (selector) => document.querySelector(selector);
 
-export function watch({ peer: connection, channel: outgoing, startChecks }, attempt, { notify, copy, error, restart }) {
-	let channel, slowTimer, sampling, chat;
+export function watch(
+	{
+		peer: connection,
+		channel: outgoing,
+		startChecks,
+	},
+	attempt,
+	{
+		notify,
+		copy,
+		error,
+		restart,
+		reconnect,
+		back,
+		recovery,
+	},
+) {
+	let channel, stream, slowTimer, sampling, chat;
 	let finished = false;
 	const checks = { reached: iceConnected(connection) };
 	const sample = () => collectChecks(connection, checks).catch(() => {});
@@ -93,26 +110,15 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 	function stopWatching() {
 		finished = true;
 		stopPairing();
-		window.removeEventListener('pagehide', leave);
 	}
 
 	function dispose() {
 		stopWatching();
-		$('#confirm a').onclick = null;
+		if (chat) $('#confirm a').onclick = null;
 		chat?.dispose();
 		chat = null;
-		// Give an outgoing leave message time to drain without delaying the new UI.
-		if (channel?.readyState === 'closing') {
-			const timer = setTimeout(() => connection.close(), 1000);
-			channel.onclose = () => {
-				clearTimeout(timer);
-				connection.close();
-			};
-
-			return;
-		}
-
-		connection.close();
+		if (stream) stream.leave();
+		else connection.close();
 	}
 
 	connection.oniceconnectionstatechange = () => {
@@ -132,31 +138,27 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 		}
 	};
 
-	function leave() {
-		if (channel?.readyState === 'open') {
-			channel.send(JSON.stringify({ type: 'leave' }));
-		}
-
-		channel?.close();
-	}
-
 	async function close() {
 		if (finished) return;
 
 		stopWatching();
 
-		if ($('#room').hidden) {
+		if (!chat) {
 			dialog.close();
 			$('#pair').hidden = true;
 			await sample();
 			if (connection.signalingState === 'closed') return;
 
-			error(connectionError(connection, checks, attempt));
+			const failure = connectionError(connection, checks, attempt);
+			if (recovery) delete failure.retry;
+			error(failure);
 		}
 		else {
+			back();
 			$('#status').textContent = 'Disconnected';
 			$('#status').ariaBusy = 'false';
 			$('#room').classList.add('offline');
+			showRecovery(false, false);
 			$('#leave span').textContent = 'Start over';
 			$('#composer').hidden = true;
 		}
@@ -165,17 +167,36 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 	}
 
 	connection.onconnectionstatechange = () => {
-		if (finished) return;
-
-		if (connection.connectionState === 'failed') return close();
-
-		if (!chat || !['disconnected', 'connected'].includes(connection.connectionState)) return;
-
-		const reconnecting = connection.connectionState === 'disconnected';
-		$('#status').ariaBusy = String(reconnecting);
-		$('#status').textContent = reconnecting ? 'Reconnecting…' : 'Connected';
-		chat.setReconnecting(reconnecting);
+		if (connection.connectionState === 'failed') close();
 	};
+
+	function showRecovery(canRetry, needsPeer) {
+		const resume = stream.canResume();
+		$('#recovery').hidden = false;
+		$('#reconnect').hidden = !canRetry;
+		$('#recovery-hint').hidden = !needsPeer || !resume;
+		$('#recovery-message').hidden = needsPeer && resume;
+		$('#recovery-message').textContent = !resume
+			? 'Pair again to start a new chat.'
+			: canRetry ? 'Keep Peero open on both devices.' : 'Still waiting? Use QR codes on both devices to resume this chat.';
+		$('#resume-qr').className = canRetry ? 'outline' : 'primary';
+		$('#resume-qr span').textContent = resume ? 'Use QR codes' : 'Pair again';
+	}
+
+	function status(reconnecting, canRetry, needsPeer = false, exhausted = false) {
+		$('#status').ariaBusy = String(reconnecting && !exhausted);
+		$('#status').textContent = exhausted ? 'Connection lost' : reconnecting ? 'Reconnecting…' : 'Connected';
+		$('#room').classList.toggle('offline', exhausted);
+		if (reconnecting) {
+			showRecovery(canRetry, needsPeer);
+		}
+		else {
+			back();
+			$('#recovery').hidden = true;
+		}
+
+		chat.setReconnecting(reconnecting);
+	}
 
 	function refreshWarning() {
 		if (!chat || !dialog.open || $('#confirm').hidden) return;
@@ -185,25 +206,48 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 		if (warning.textContent !== text) warning.textContent = text;
 	}
 
-	function open() {
+	function open(first) {
 		if (finished) return;
 
+		if (recovery) {
+			if (!recovery.matches(connection.remoteDescription)) return close();
+
+			stopWatching();
+			back(true);
+			recovery.resume(connection, channel, first);
+			return;
+		}
+
 		stopPairing();
-		window.addEventListener('pagehide', leave, { once: true });
 		dialog.close();
 
 		$('#error').hidden = $('#pair').hidden = true;
 		$('#room').hidden = false;
-		chat = share(channel, notify, copy, preview, refreshWarning);
+		stream = session(connection, channel, attempt, status, close);
+		stream.addEventListener('resuming', () => {
+			back();
+			$('#recovery').hidden = true;
+		});
+
+		$('#reconnect').onclick = stream.retry;
+		$('#resume-qr').onclick = () => {
+			if (stream.canResume()) reconnect(stream, attempt);
+			else $('#leave').click();
+		};
+
+		chat = share(stream, notify, copy, preview, refreshWarning);
 		$('#leave').onclick = $('.brand').onclick = (event) => {
 			event.preventDefault();
 			$('#confirm p').textContent = chat.leaveWarning();
-			show('#confirm');
+
+			const fresh = event.currentTarget === $('#leave') && stream.readyState === 'closed';
+			$('#confirm a').textContent = fresh ? 'Pair again' : 'End session';
+			show('#confirm', fresh ? 'Start a new chat?' : undefined);
 		};
 
 		$('#confirm a').onclick = (event) => {
 			event.preventDefault();
-			leave();
+			stream.leave();
 			dialog.close();
 			restart();
 		};
@@ -212,8 +256,13 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 	function attach(dataChannel) {
 		channel = dataChannel;
 		channel.onclose = close;
+		if (recovery && attempt.offer) {
+			channel.onmessage = open;
+			return;
+		}
+
 		if (channel.readyState === 'open') open();
-		else channel.onopen = open;
+		else channel.onopen = () => open();
 	}
 
 	connection.addEventListener('signalingstatechange', () => {

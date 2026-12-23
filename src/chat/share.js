@@ -10,8 +10,6 @@ export function share(channel, notify, copy, preview, refreshWarning) {
 	let nextId = 0;
 	let reconnecting = false;
 
-	channel.binaryType = 'arraybuffer';
-
 	const transfer = transfers(entry, send, refreshWarning);
 	setupFolder(transfer, notify);
 

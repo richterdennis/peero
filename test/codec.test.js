@@ -30,8 +30,8 @@ const header = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
 const digest = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join(':');
 const fingerprint = `a=fingerprint:sha-256 ${digest.toUpperCase()}\r\n`;
 
-function encode(sdp, type = 'offer', lan = true, origin = base) {
-	return page.evaluate((args) => globalThis.codec.encode(...args), [origin, id, { type, sdp }, lan]);
+function encode(sdp, type = 'offer', lan = true, origin = base, resume = false) {
+	return page.evaluate((args) => globalThis.codec.encode(...args), [origin, id, { type, sdp }, lan, resume]);
 }
 
 function decode(link, origin = base) {
@@ -43,8 +43,10 @@ test('round trip both modes and roles with packed and fallback fingerprints', as
 		for (const lan of [true, false]) {
 			for (const line of [fingerprint, fingerprint.toLowerCase(), '']) {
 				const sdp = header + line;
-				const link = await encode(sdp, type, lan);
-				assert.deepEqual(await decode(link), { id, lan, description: { type, sdp } });
+				for (const resume of [false, true]) {
+					const link = await encode(sdp, type, lan, base, resume);
+					assert.deepEqual(await decode(link), { id, lan, resume, description: { type, sdp } });
+				}
 			}
 		}
 	}

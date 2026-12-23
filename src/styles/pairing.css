@@ -157,8 +157,9 @@
 	border-bottom-color: var(--line);
 }
 
-[role="tab"][aria-selected="true"] {
+button[role="tab"][aria-selected="true"] {
 	background: white;
+	cursor: default;
 }
 
 [role="tab"][aria-selected="false"]:first-child {

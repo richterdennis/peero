@@ -57,7 +57,7 @@ const fingerprintLine = new RegExp(
 const emptyFingerprint = /^a=fingerprint:sha-256 $/m;
 // The final Base64URL character of a 16-byte ID has two significant bits.
 const validId = new RegExp(`^[\\w-]{${sessionLength - 1}}[AQgw]$`);
-const fragment = new RegExp(`^#1([oaOA])([\\w-]{${sessionLength}})([\\w-]+)$`);
+const fragment = new RegExp(`^#1(r?)([oaOA])([\\w-]{${sessionLength}})([\\w-]+)$`);
 
 function checkSize(actual, limit) {
 	if (actual > limit) throw new RangeError('Pairing data is too large.');
@@ -69,9 +69,9 @@ function validateSdp(sdp) {
 	}
 }
 
-// #1 + o/a (LAN) or O/A (custom STUN) + session ID + payload.
+// #1 + optional r (resume) + o/a (LAN) or O/A (custom STUN) + session ID + payload.
 // The first byte gives the raw fingerprint length. Other SDP formats stay intact.
-export function encode(base, id, description, lan) {
+export function encode(base, id, description, lan, resume = false) {
 	if (!validId.test(id) || !['offer', 'answer'].includes(description.type)) throw new TypeError();
 
 	validateSdp(description.sdp);
@@ -95,7 +95,7 @@ export function encode(base, id, description, lan) {
 	checkSize(token.length, maxPayloadLength);
 
 	const kind = description.type === 'offer' ? 'o' : 'a';
-	const link = `${base}#1${lan ? kind : kind.toUpperCase()}${id}${token}`;
+	const link = `${base}#1${resume ? 'r' : ''}${lan ? kind : kind.toUpperCase()}${id}${token}`;
 	checkSize(link.length, maxLinkLength);
 	return link;
 }
@@ -108,7 +108,7 @@ export function decode(base, link) {
 	const match = fragment.exec(url.hash);
 	if (url.origin + url.pathname !== base || !match) throw new TypeError();
 
-	const [, kind, id, token] = match;
+	const [, marker, kind, id, token] = match;
 	if (!validId.test(id)) throw new TypeError();
 
 	checkSize(token.length, maxPayloadLength);
@@ -137,6 +137,7 @@ export function decode(base, link) {
 	const type = kind.toLowerCase() === 'o' ? 'offer' : 'answer';
 	return {
 		id,
+		resume: marker === 'r',
 		lan: kind === kind.toLowerCase(),
 		description: { type, sdp },
 	};

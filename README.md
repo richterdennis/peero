@@ -41,7 +41,7 @@ For folder selection and direct-to-disk transfers, use desktop Chrome or Edge on
 
 **Delivered** means the file reached the receiving tab. **Saved by peer** means the streamed file finished saving. Saving an in-memory file keeps its original in the tab and does not restore the receive budget.
 
-Keep both tabs open and awake. Refreshing ends the session and clears the chat. Interrupted transfers cannot resume.
+Keep both tabs open. If a picker or another app interrupts the connection, return to Peero on both devices. A recovered session continues the current transfer and keeps your chat, draft and destination folder. Refreshing or closing a tab ends the session and clears the chat.
 
 ## Privacy and connectivity
 
@@ -57,7 +57,13 @@ If a code is hard to scan, tap it to enlarge it and keep the white border in vie
 
 Peero sets no expiry time on QR codes. After 30 seconds of connection checks, it shows a hint and keeps waiting. If the network changes, Peero keeps the displayed code so an exchange already in progress can finish. If pairing fails, choose **Start over** and exchange fresh codes.
 
-During a temporary interruption, leave both tabs open while **Reconnecting…** is displayed. Peero waits for the browser to restore the connection or report a failure. You can disconnect manually at any time.
+Once paired, the devices exchange standby WebRTC connection details through their encrypted chat connection. Each device has its own direct route to try, using the same network mode as the original connection. If one device’s attempt fails, the other can still initiate recovery. Peero resends missing data after reconnecting.
+
+While **Reconnecting…** is displayed, bring both tabs to the foreground. The returning device tries to reconnect automatically. If the other device saw it go into the background, it also tries once after 20 seconds of interruption. For longer interruptions, select **Reconnect from here** on the device that stayed open.
+
+If the direct attempts fail, select **Use QR codes** on both devices. Scan the new invite and reply with Peero’s scanner in the original tabs. Each device checks the other’s WebRTC certificate against the identity exchanged in the chat before resuming queued messages and transfers. **Back to chat** cancels the QR exchange.
+
+Recovery requires both pages to stay loaded and a usable direct route. If a browser discards a tab, someone ends the session or the initial connection drops before recovery setup finishes, pair again to start a new chat. Transfers cannot resume across separate sessions.
 
 ## Run locally
 

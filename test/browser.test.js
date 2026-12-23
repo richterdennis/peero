@@ -79,7 +79,7 @@ async function scanCode(
 }
 
 async function paste(page, link) {
-	await page.click(/^#1[aA]/.test(new URL(link).hash) ? '#paste-reply' : '#paste');
+	await page.click(/^#1r?[aA]/.test(new URL(link).hash) ? '#paste-reply' : '#paste');
 	await page.fill('#manual textarea', link);
 	await page.click('#manual button');
 }
@@ -526,6 +526,31 @@ test('tunnel mode and connection diagnostics', async (t) => {
 	await checkTunnelFailure(await pageFor(t), url);
 });
 
+test('desktop reconnect spinner rotates only while the status is busy', async (t) => {
+	const page = await pageFor(t);
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await page.goto(url);
+	await page.evaluate(() => {
+		document.querySelector('#pair').hidden = true;
+		document.querySelector('#room').hidden = false;
+		document.querySelector('#status').ariaBusy = 'true';
+	});
+
+	const status = page.locator('#status');
+	const initial = await status.evaluate((el) => getComputedStyle(el, '::before').transform);
+	assert.notEqual(initial, 'none');
+	await page.waitForFunction((initial) => {
+		const style = getComputedStyle(document.querySelector('#status'), '::before');
+		return style.transform !== initial && style.transform !== 'none';
+	}, initial);
+
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	assert.equal(await status.evaluate((el) => getComputedStyle(el, '::before').animationDuration), '2s');
+
+	await status.evaluate((el) => el.ariaBusy = 'false');
+	assert.equal(await status.evaluate((el) => getComputedStyle(el, '::before').animationName), 'none');
+});
+
 test('mobile STUN loading keeps the code space stable and clears on failure', async (t) => {
 	const page = await pageFor(t, { viewport: { width: 375, height: 812 } });
 	await page.addInitScript(() => {
@@ -824,7 +849,383 @@ test('compact fragments preserve the session, fingerprint and reply SDP in exist
 	await guest.waitForSelector('#room');
 });
 
-test('STUN fallback waits for the scan when the early check gets no response', async (t) => {
+test('a channel closing during a file receipt keeps the received chunk and restores QR recovery', async (t) => {
+	const sender = await pageFor(t);
+	const receiver = await pageFor(t);
+	await receiver.addInitScript(() => {
+		const send = RTCDataChannel.prototype.send;
+		RTCDataChannel.prototype.send = function (data) {
+			if (typeof data === 'string') {
+				const packet = JSON.parse(data);
+				if (packet.type === 'recovery') {
+					if (packet.kind === 'identity') {
+						window.identities = (window.identities ?? 0) + 1;
+						if (window.identities === 1) return;
+					}
+
+					if (packet.kind === 'description') window.replies = (window.replies ?? 0) + 1;
+					if (packet.kind === 'ack' && !window.interrupted) {
+						window.interrupted = true;
+						this.close();
+						throw new DOMException('Channel closed', 'InvalidStateError');
+					}
+				}
+			}
+
+			send.call(this, data);
+		};
+	});
+
+	await sender.goto(url);
+	await receiver.goto(await readCode(sender));
+	await paste(sender, await readCode(receiver));
+	await receiver.waitForFunction(() => window.replies === 3 && window.identities === 1);
+
+	const bytes = randomBytes(2 * 1024 * 1024 + 19);
+	await sender.setInputFiles('#files', { name: 'receipt.bin', mimeType: 'application/octet-stream', buffer: bytes });
+	await receiver.waitForFunction(() => window.interrupted);
+	assert.notEqual(await receiver.innerText('#status'), 'Disconnected');
+	await receiver.waitForFunction(() => window.replies === 6 && window.identities === 2);
+
+	const download = receiver.waitForEvent('download');
+	await receiver.click('[download="receipt.bin"]');
+	assert.deepEqual(await readFile(await (await download).path()), bytes);
+});
+
+test('a second loss during replay leaves the queued message available for QR recovery', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.addInitScript(() => {
+		const setRemote = RTCPeerConnection.prototype.setRemoteDescription;
+		window.answers = 0;
+		RTCPeerConnection.prototype.setRemoteDescription = async function (description) {
+			await setRemote.call(this, description);
+			window.answers++;
+		};
+
+		const send = RTCDataChannel.prototype.send;
+		window.failures = 0;
+		RTCDataChannel.prototype.send = function (data) {
+			if (typeof data === 'string' && data.includes('Replay once') && window.failures < 2) {
+				window.failures++;
+				this.close();
+				throw new DOMException('Channel closed', 'InvalidStateError');
+			}
+
+			send.call(this, data);
+		};
+	});
+
+	await host.goto(url);
+	await guest.goto(await readCode(host));
+	await paste(host, await readCode(guest));
+	await host.waitForFunction(() => window.answers === 4);
+	await host.fill('#message', 'Replay once');
+	await host.click('#composer .primary');
+	await host.waitForFunction(() => window.failures === 2);
+	for (const page of [host, guest]) await page.getByRole('button', { name: 'Use QR codes' }).click();
+	await paste(guest, await readCode(host));
+	await paste(host, await readCode(guest));
+	await guest.getByText('Replay once', { exact: true }).waitFor();
+	await host.getByText('You · Delivered').waitFor();
+	assert.equal(await guest.getByText('Replay once', { exact: true }).count(), 1);
+});
+
+test('returning from a picker recovers the chat, pending messages and a partially delivered file', async (t) => {
+	const a = await pageFor(t);
+	const b = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	for (const page of [a, b]) {
+		await page.addInitScript(() => {
+			window.peers = [];
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor(config) {
+					super(config);
+					window.peers.push(this);
+				}
+			};
+
+			window.background = (hidden) => {
+				Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+				document.dispatchEvent(new Event('visibilitychange'));
+			};
+
+			const send = RTCDataChannel.prototype.send;
+			RTCDataChannel.prototype.send = function (data) {
+				// Stop midway through a 1 MiB batch, after at least one receipt.
+				if (data instanceof Uint8Array && ++window.chunks === 44) {
+					window.peers.find((peer) => peer.connectionState === 'connected').close();
+					return;
+				}
+
+				send.call(this, data);
+			};
+		});
+	}
+
+	await a.goto(url);
+	await b.goto(await readCode(a));
+	await paste(a, await readCode(b));
+	await a.waitForFunction(() => window.peers.filter((peer) => peer.remoteDescription?.type === 'answer').length === 4);
+	await a.fill('#message', 'Before switching apps');
+	await a.click('#composer .primary');
+	await b.getByText('Before switching apps').waitFor();
+	await b.fill('#message', 'Draft');
+	await b.evaluate(() => {
+		window.chunks = 0;
+		window.background(true);
+	});
+
+	const bytes = randomBytes(2 * 1024 * 1024 + 75);
+	await b.setInputFiles('#files', { name: 'resume.bin', mimeType: 'application/octet-stream', buffer: bytes });
+	await b.getByText('Reconnecting…', { exact: true }).waitFor();
+	await a.getByText('Reconnecting…', { exact: true }).waitFor();
+	await a.fill('#message', 'While away');
+	await a.click('#composer .primary');
+	await dropFiles(b, [['picked.txt', 17]]);
+	await b.evaluate(() => window.background(false));
+	await b.getByText('While away', { exact: true }).waitFor();
+	await a.waitForSelector('[download="picked.txt"]');
+	assert.equal(await b.inputValue('#message'), 'Draft');
+	assert.equal(await b.getByText('Before switching apps').count(), 1);
+	assert.equal(await b.getByText('While away').count(), 1);
+
+	const download = a.waitForEvent('download');
+	await a.click('[download="resume.bin"]');
+	assert.deepEqual(await readFile(await (await download).path()), bytes);
+
+	// Another interruption with the other device in the background.
+	await a.waitForFunction(() => window.peers.filter((peer) => peer.remoteDescription?.type === 'answer' && peer.connectionState !== 'closed').length === 4);
+	await a.evaluate(() => {
+		window.background(true);
+		window.peers.find((peer) => peer.connectionState === 'connected').close();
+	});
+
+	await a.getByText('Reconnecting…', { exact: true }).waitFor();
+	await a.evaluate(() => window.background(false));
+	await a.getByText('Connected', { exact: true }).waitFor();
+	await b.click('#composer .primary');
+	await a.getByText('Draft', { exact: true }).waitFor();
+	await b.click('#leave');
+	await b.click('#confirm a');
+	await a.getByText('Disconnected', { exact: true }).waitFor();
+});
+
+for (const lan of [true, false]) {
+	test(`PC automatically reconnects after the phone's outbound checks fail (${lan ? 'LAN' : 'STUN'})`, async (t) => {
+		await checkDelayedReverseRecovery(t, lan);
+	});
+}
+
+test('QR recovery keeps the chat after every standby route fails', async (t) => {
+	const desktop = await pageFor(t);
+	const phone = await pageFor(t, { viewport: { width: 360, height: 740 } });
+	for (const page of [desktop, phone]) {
+		await page.addInitScript(() => {
+			window.peers = [];
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor(config) {
+					super(config);
+					window.peers.push(this);
+				}
+			};
+		});
+	}
+
+	await desktop.goto(url);
+
+	const original = await readCode(desktop);
+	await phone.goto(original);
+	await paste(desktop, await readCode(phone));
+	await desktop.waitForFunction(() => window.peers.filter((peer) => peer.remoteDescription?.type === 'answer').length === 4);
+	await desktop.fill('#message', 'Before failure');
+	await desktop.click('#composer .primary');
+	await phone.getByText('Before failure').waitFor();
+	await phone.fill('#message', 'Keep my draft');
+	for (const page of [desktop, phone]) {
+		await page.evaluate(() => {
+			for (const peer of window.peers.slice(-3)) {
+				Object.defineProperty(peer, 'connectionState', { value: 'failed' });
+				peer.dispatchEvent(new Event('connectionstatechange'));
+			}
+		});
+	}
+
+	await phone.evaluate(() => window.peers.find((peer) => peer.connectionState === 'connected').close());
+	await desktop.waitForSelector('#resume-qr');
+	await desktop.fill('#message', 'Queued for the same device');
+	await desktop.click('#composer .primary');
+
+	const bytes = randomBytes(65537);
+	await desktop.setInputFiles('#files', { name: 'queued.bin', mimeType: 'application/octet-stream', buffer: bytes });
+	for (const page of [desktop, phone]) {
+		await page.getByRole('button', { name: 'Use QR codes' }).click();
+		await page.click('#back-chat');
+		await page.click('#resume-qr');
+	}
+
+	async function checkNativeScan(source) {
+		const nativeCamera = await pageFor(t);
+		await nativeCamera.goto(await readCode(source));
+		await nativeCamera.waitForSelector('#error');
+		assert.equal(await nativeCamera.innerText('#error-title'), 'Return to your original chat');
+		assert.ok(await nativeCamera.isHidden('#pair'));
+		assert.ok(await nativeCamera.isHidden('#restart'));
+	}
+
+	await checkNativeScan(desktop);
+	await phone.click('#back-chat');
+	await phone.goto(await readCode(desktop));
+	await phone.waitForSelector('#toast');
+	assert.match(await phone.innerText('#toast'), /Peero’s scanner/);
+	await phone.click('#resume-qr');
+	await paste(phone, original);
+	await phone.waitForSelector('#error');
+	await phone.click('#dismiss-error');
+	// Only the PC can initiate the new route. Device B must retain its
+	// pinned identity when it generates a passive reply.
+	await phone.evaluate(() => {
+		RTCPeerConnection.prototype.addIceCandidate = async () => {};
+	});
+
+	await scanCode(phone, desktop, '#scan-invite');
+	await phone.waitForSelector('#start-checks');
+	await checkNativeScan(phone);
+	await scanCode(desktop, phone, '#scan');
+	await phone.getByText('Queued for the same device').waitFor();
+	assert.equal(await phone.getByText('Queued for the same device').count(), 1);
+
+	const download = phone.waitForEvent('download');
+	await phone.click('[download="queued.bin"]');
+	assert.deepEqual(await readFile(await (await download).path()), bytes);
+	assert.equal(await phone.inputValue('#message'), 'Keep my draft');
+	assert.equal(await phone.getByText('Before failure').count(), 1);
+	await phone.click('#composer .primary');
+	await desktop.getByText('Keep my draft').waitFor();
+	await phone.click('#leave');
+	await phone.click('#confirm a');
+	await desktop.getByText('Disconnected', { exact: true }).waitFor();
+	await desktop.click('#resume-qr');
+	await desktop.click('#confirm a');
+	await desktop.waitForSelector('#enlarge:enabled');
+});
+
+test('the PC can still reconnect manually after automatic recovery times out', async (t) => {
+	await checkDelayedReverseRecovery(t, true, true);
+});
+
+async function checkDelayedReverseRecovery(t, lan, expire = false) {
+	const desktop = await pageFor(t);
+	const phone = await pageFor(t);
+	for (const page of [desktop, phone]) {
+		await page.addInitScript((mobile) => {
+			window.peers = [];
+			window.RTCPeerConnection = class extends RTCPeerConnection {
+				constructor(config) {
+					super({ iceServers: [] });
+					this.servers = config.iceServers;
+					window.peers.push(this);
+				}
+
+				getConfiguration() {
+					return { iceServers: this.servers };
+				}
+
+				async addIceCandidate(candidate) {
+					if (!mobile) await super.addIceCandidate(candidate);
+					else if (candidate === null) window.lastAttempt = this;
+				}
+			};
+		}, page === phone);
+	}
+
+	await desktop.clock.install();
+	await desktop.goto(`${url}?lan=${lan ? 1 : 0}`);
+	if (!lan) {
+		await desktop.fill('#stun-url', 'stun:a.example');
+		await desktop.click('#stun button');
+	}
+
+	await phone.goto(await readCode(desktop));
+	if (!lan) {
+		await phone.fill('#stun-url', 'stun:b.example');
+		await phone.click('#stun button');
+	}
+
+	await paste(desktop, await readCode(phone));
+	await desktop.waitForFunction(() => window.peers.filter((peer) => peer.remoteDescription?.type === 'answer').length === 4);
+	assert.deepEqual(await desktop.evaluate(() => window.peers.at(-1).servers), lan ? [] : [{ urls: 'stun:a.example' }]);
+	assert.deepEqual(await phone.evaluate(() => window.peers.at(-1).servers), lan ? [] : [{ urls: 'stun:b.example' }]);
+	await phone.evaluate(() => {
+		window.lastAttempt = null;
+		Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+
+	await phone.fill('#message', 'Going away');
+	await phone.click('#composer .primary');
+	await desktop.getByText('Going away').waitFor();
+	await phone.evaluate(() => window.peers.find((peer) => peer.connectionState === 'connected').close());
+	await desktop.waitForSelector('#reconnect');
+	if (expire) {
+		// Looking at another tab while the phone is away must not consume
+		// the desktop's one remaining manual attempt.
+		await desktop.evaluate(() => {
+			Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+			document.dispatchEvent(new Event('visibilitychange'));
+			delete document.hidden;
+			document.dispatchEvent(new Event('visibilitychange'));
+		});
+
+		await desktop.clock.fastForward(2000);
+		assert.ok(await desktop.isVisible('#reconnect'));
+	}
+
+	await phone.evaluate(() => {
+		delete document.hidden;
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+
+	await phone.waitForFunction(() => !!window.lastAttempt);
+	await phone.evaluate(() => {
+		// Chrome reports failure before the other user presses reconnect.
+		const route = window.lastAttempt;
+		Object.defineProperty(route, 'connectionState', { value: 'failed' });
+		route.dispatchEvent(new Event('connectionstatechange'));
+	});
+
+	await phone.waitForSelector('#recovery-hint');
+	assert.equal(await phone.innerText('#status'), 'Reconnecting…');
+	await phone.fill('#message', 'Queued on the phone');
+	await phone.click('#composer .primary');
+	if (expire) {
+		await desktop.evaluate(() => {
+			window.peers.at(-1).addIceCandidate = async () => {
+				window.autoStarted = true;
+			};
+		});
+	}
+
+	await desktop.clock.fastForward(20000);
+	if (expire) {
+		assert.ok(await desktop.evaluate(() => window.autoStarted));
+		await desktop.evaluate(() => {
+			const auto = window.peers.at(-1);
+			Object.defineProperty(auto, 'connectionState', { value: 'failed' });
+			auto.dispatchEvent(new Event('connectionstatechange'));
+		});
+
+		await desktop.click('#reconnect');
+	}
+
+	await desktop.getByText('Connected', { exact: true }).waitFor();
+	await desktop.getByText('Queued on the phone', { exact: true }).waitFor();
+	assert.ok(await phone.isHidden('#recovery-hint'));
+	await desktop.fill('#message', 'Back again');
+	await desktop.click('#composer .primary');
+	await phone.getByText('Back again').waitFor();
+}
+
+test('STUN fallback waits for the scan and preserves unconfirmed messages during interruptions', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t);
 	for (const page of [host, guest]) {
@@ -833,7 +1234,9 @@ test('STUN fallback waits for the scan when the early check gets no response', a
 			window.RTCPeerConnection = class extends RTCPeerConnection {
 				constructor() {
 					super({ iceServers: [] });
-					window.currentPeer = this;
+					if (!window.currentPeer || window.currentPeer.connectionState !== 'connected') {
+						window.currentPeer = this;
+					}
 				}
 
 				async addIceCandidate() {}
@@ -904,8 +1307,6 @@ test('STUN fallback waits for the scan when the early check gets no response', a
 	await guest.click('#cancel');
 	assert.equal(await guest.inputValue('#message'), 'Keep this draft');
 	assert.ok(await guest.locator('#composer').isVisible());
-	await guest.evaluate(() => window.setPeerState('failed'));
-	assert.equal(await guest.locator('#status').textContent(), 'Disconnected');
 });
 
 test('Device B can configure STUN before scanning and reuse its own server', async (t) => {

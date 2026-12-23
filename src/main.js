@@ -15,6 +15,7 @@ import {
 	Clock3,
 	Download,
 	RotateCcw,
+	ArrowLeft,
 	ArrowRight,
 	CircleAlert,
 	ChevronDown,
@@ -34,7 +35,7 @@ import { watch } from './pairing/connection.js';
 import { dialog, setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
 
 const $ = (selector) => document.querySelector(selector);
-let peer, session, link, disposeSession, toastTimer, stun;
+let peer, session, link, disposeSession, toastTimer, stun, recovery;
 let localOnly = false;
 createIcons({
 	icons: {
@@ -49,6 +50,7 @@ createIcons({
 		Clock3,
 		Download,
 		RotateCcw,
+		ArrowLeft,
 		ArrowRight,
 		CircleAlert,
 		ChevronDown,
@@ -125,16 +127,59 @@ function resetPairing(event) {
 	restart();
 }
 
+function reconnect(stream, attempt) {
+	recovery = { stream, attempt, disposeSession, peer, leave: $('.brand').onclick };
+	disposeSession = undefined;
+	$('#room').hidden = true;
+	$('#back-chat').hidden = false;
+	$('#back-chat').onclick = () => back();
+	restart();
+}
+
+function back(adopt = false) {
+	if (!recovery) return;
+
+	dialog.close();
+	if (!adopt) disposeSession?.();
+	({ disposeSession, peer, attempt: session } = recovery);
+	$('.brand').onclick = recovery.leave;
+	recovery = undefined;
+	$('#back-chat').hidden = $('#pair').hidden = $('#error').hidden = true;
+	$('#room').hidden = false;
+	$('#resume-qr').focus();
+}
+
 function restart(lan = localOnly || !stun) {
 	const selectedTab = $('[role="tab"][aria-selected="true"]').id;
 	disposeSession?.();
 	disposeSession = peer = session = undefined;
+	if (recovery) {
+		const { offer, lan } = recovery.attempt;
+		$('#pair').replaceWith(initialMain.querySelector('#pair').cloneNode(true));
+		$('#error').hidden = true;
+		setupPairing();
+		$('.brand').onclick = resetToChat;
+		$('#title').textContent = 'Resume this chat';
+		$('#subtitle').textContent = 'Select “Use QR codes” on the other device. Scan with Peero in these tabs.';
+		$('.connection-info').hidden = true;
+		$('#tab-a').disabled = !!offer;
+		$('#tab-b').disabled = !offer;
+		selectTab($(offer ? '#tab-b' : '#tab-a'));
+		if (!offer) start(null, lan);
+		return;
+	}
+
 	$('main').replaceWith(initialMain.cloneNode(true));
 	$('#toast').hidden = true;
 	history.replaceState(null, '', location.pathname);
 	setupPairing();
 	selectTab(document.getElementById(selectedTab));
 	start(null, lan);
+}
+
+function resetToChat(event) {
+	event.preventDefault();
+	back();
 }
 
 function selectTab(active) {
@@ -183,7 +228,11 @@ function setupPairing() {
 
 async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	let connection;
-	if (!lan && (!stun || edit)) {
+	if (recovery) {
+		lan = recovery.attempt.lan;
+		connection = new RTCPeerConnection(recovery.stream.configuration());
+	}
+	else if (!lan && (!stun || edit)) {
 		const choice = await chooseStunServer(createPeer, stun);
 		if (!choice) {
 			if (!peer) return start();
@@ -197,7 +246,7 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 		connection = createPeer(lan ? undefined : stun);
 	}
 
-	if (!invite || !lan) localOnly = lan;
+	if (!recovery && (!invite || !lan)) localOnly = lan;
 
 	dialog.close();
 	disposeSession?.();
@@ -212,10 +261,10 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	$('#switch-mode').textContent = lan ? 'Different networks?' : 'Change server';
 	$('#local-only').hidden = !!invite || lan;
 
-	const attempt = { id: invite?.id ?? sessionId(), lan, offer: invite?.description };
+	const attempt = { id: invite?.id ?? sessionId(), lan, offer: invite?.description, resume: !!recovery };
 	session = attempt;
 
-	const actions = { notify, copy, error, restart };
+	const actions = { notify, copy, error, restart, reconnect, back, recovery: recovery?.stream };
 	$('#toast').hidden = true;
 	$('#copy svg').replaceWith(createElement(Copy));
 	$('#invite-error').hidden = true;
@@ -298,7 +347,7 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 			error({
 				title: 'Could not create a reply',
 				message,
-				retry: lan ? 'Try a custom STUN server' : 'Try a new LAN-only invite',
+				retry: recovery ? undefined : lan ? 'Try a custom STUN server' : 'Try a new LAN-only invite',
 			});
 		}
 	}
@@ -308,7 +357,23 @@ async function accept(value, expected) {
 	const connection = peer;
 	try {
 		const input = readLink(value);
+		if (input.resume && (!recovery || !expected)) {
+			return error({
+				title: 'Return to your original chat',
+				message: 'This code can only resume an existing chat. In the original Peero tab, select “Use QR codes” and scan with Peero’s scanner.',
+				dismissible: !$('#pair').hidden,
+				restartable: false,
+			});
+		}
+
 		if (expected && input.description.type !== expected) throw Error();
+
+		if (recovery && (
+			!input.resume
+			|| input.lan !== recovery.attempt.lan
+			|| !!recovery.attempt.offer !== (input.description.type === 'offer')
+			|| !recovery.stream.matches(input.description)
+		)) throw Error();
 
 		if (input.description.type === 'offer' && input.id !== session?.id) {
 			return await start(input);
@@ -342,9 +407,11 @@ async function accept(value, expected) {
 
 		error({
 			title: 'Invalid pairing link',
-			message: expected === 'offer'
-				? 'Use the invite from Device A.'
-				: session ? 'Use the reply for this invitation.' : 'Open an invite from Device A or start a new pairing.',
+			message: recovery
+				? 'Use the new QR code from the other device in this chat.'
+				: expected === 'offer'
+					? 'Use the invite from Device A.'
+					: session ? 'Use the reply for this invitation.' : 'Open an invite from Device A or start a new pairing.',
 			dismissible: !$('#pair').hidden,
 		});
 	}
@@ -353,9 +420,13 @@ async function accept(value, expected) {
 function openLink(event) {
 	if (!location.hash) return;
 
+	const resume = location.hash.startsWith('#1r');
 	history.replaceState(null, '', location.pathname);
 	if (!$('#room').hidden) {
-		notify('End this session before opening another invitation.');
+		notify(resume
+			? 'Select “Use QR codes” and scan with Peero’s scanner.'
+			: 'End this session before opening another invitation.');
+
 		return;
 	}
 

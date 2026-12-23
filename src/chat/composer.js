@@ -83,7 +83,8 @@ export function composer(channel, enqueue) {
 	document.ondragover = (event) => {
 		event.preventDefault();
 		if (
-			event.dataTransfer.types.includes('Files')
+			!document.querySelector('#room').hidden
+			&& event.dataTransfer.types.includes('Files')
 			&& channel.readyState === 'open'
 		) {
 			document.body.classList.add('drag');
@@ -97,6 +98,8 @@ export function composer(channel, enqueue) {
 	document.ondrop = (event) => {
 		event.preventDefault();
 		document.body.classList.remove('drag');
+		if (document.querySelector('#room').hidden) return;
+
 		enqueue(Array.from(event.dataTransfer.files));
 	};
 
