@@ -6,7 +6,17 @@
 			name="viewport"
 			content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
 		>
+		<meta name="color-scheme" content="light dark">
 		<meta name="theme-color" content="#f8f7ff">
+		<script>
+			try {
+				const theme = localStorage.getItem('peero.theme');
+				if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+			}
+			catch {
+				// Follow the system when browser storage is unavailable.
+			}
+		</script>
 		<meta name="referrer" content="no-referrer">
 		<link rel="icon" href="./mark.svg">
 		<title>Peero · Direct sharing</title>
@@ -22,6 +32,24 @@
 				>
 				Peero
 			</a>
+			<button
+				class="outline"
+				id="appearance"
+				popovertarget="themes"
+				aria-label="Appearance"
+				title="Appearance"
+			></button>
+			<div
+				id="themes"
+				popover
+				role="group"
+				aria-label="Appearance"
+			>
+				<button value="system"><i data-lucide="monitor"></i>System<i data-lucide="check"></i></button>
+				<button value="light"><i data-lucide="sun"></i>Light<i data-lucide="check"></i></button>
+				<button value="dark"><i data-lucide="moon"></i>Dark<i data-lucide="check"></i></button>
+				<p>Your preference is saved on this device.</p>
+			</div>
 			<button class="outline" id="help">
 				<i data-lucide="circle-help"></i>How it works
 			</button>
@@ -390,8 +418,16 @@
 					maxlength="280"
 					required
 				>
-				<p>Peero remembers this address in this tab until you reload or close it.
-					The address stays out of pairing links.</p>
+				<label class="save-server">
+					<input
+						type="checkbox"
+						id="save-stun"
+						autocomplete="off"
+					>
+					Save on this device
+				</label>
+				<p>Leave unchecked to use this address until you reload or close the tab.
+					Pairing links never include it.</p>
 				<button class="primary">Use server</button>
 			</form>
 			<form id="manual" hidden>

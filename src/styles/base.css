@@ -2,13 +2,21 @@
 	font:
 		16px "Manrope Variable",
 		sans-serif;
-	color: #241d41;
-	--ink: #241d41;
-	--violet: #6637dc;
-	--accent: #5830be;
-	--muted: #69637f;
-	--wash: #f3eeff;
-	--line: #e6e1f3;
+	color-scheme: light dark;
+	color: var(--ink);
+	--ink: light-dark(#241d41, #f3f0ff);
+	--violet: light-dark(#6637dc, #b49aff);
+	--accent: light-dark(#5830be, #c8b5ff);
+	--muted: light-dark(#69637f, #b9b3cf);
+	--wash: light-dark(#f3eeff, #362957);
+	--line: light-dark(#e6e1f3, #403853);
+	--page: light-dark(#f8f7ff, #12101c);
+	--surface: light-dark(white, #211e30);
+	--field: light-dark(#faf9ff, #181623);
+	--raised: light-dark(#faf8ff, #2b263e);
+	--solid: light-dark(#6637dc, #7546df);
+	--danger: light-dark(#b32c50, #ff9cb3);
+	--danger-wash: light-dark(#fff0f3, #482536);
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 16px;
@@ -18,8 +26,16 @@
 	--radius: var(--space-3);
 	--surface-padding: var(--space-2);
 	--inner-radius: calc(var(--radius) - var(--surface-padding));
-	--shadow: 0 12px 40px #4931850c, 0 2px 6px #49318508;
-	background: #f8f7ff;
+	--shadow: 0 12px 40px light-dark(#4931850c, #06041240), 0 2px 6px light-dark(#49318508, #06041224);
+	background: var(--page);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
 }
 
 * {
@@ -40,9 +56,12 @@ p {
 
 body {
 	min-height: 100dvh;
+	/* Blend grain into the glow before painting the dots. */
 	background:
-		radial-gradient(ellipse at 50% 30%, #eae3ff80, transparent 58%),
-		radial-gradient(#d7cef35c 0.8px, transparent 1px) center top / 21px 21px;
+		radial-gradient(light-dark(#d7cef35c, #8066b42e) 0.8px, transparent 1px) center top / 21px 21px,
+		url("../assets/dither.svg") repeat,
+		radial-gradient(ellipse at 50% 30%, light-dark(#f1edff, #231936), var(--page) 58%);
+	background-blend-mode: normal, overlay, normal;
 }
 
 a,
@@ -51,6 +70,10 @@ input,
 textarea {
 	font: inherit;
 	color: inherit;
+}
+
+::placeholder {
+	color: var(--muted);
 }
 
 button,
@@ -202,23 +225,75 @@ header {
 
 .outline,
 .action {
-	border-color: #ded6f1;
-	background: white;
+	border-color: light-dark(#ded6f1, #4a415f);
+	background: var(--surface);
 	color: var(--accent);
 	box-shadow: 0 2px 3px #44248206;
 }
 
 .outline:hover:enabled,
 .action:hover {
-	border-color: #b7a4ec;
-	background: #faf8ff;
+	border-color: light-dark(#b7a4ec, #8066b4);
+	background: var(--raised);
 }
 
+#appearance,
 #help {
-	color: #4d446a;
+	color: light-dark(#4d446a, #ded8ef);
 	border-radius: var(--radius);
 }
 
+#appearance {
+	anchor-name: --appearance;
+	margin-left: auto;
+	width: 44px;
+	padding: 0;
+}
+
+#themes {
+	position-anchor: --appearance;
+	inset: anchor(bottom, 64px) anchor(right, 16px) auto auto;
+	margin: var(--space-2) 0 0;
+	width: 176px;
+	padding: var(--surface-padding);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--ink);
+	box-shadow: var(--shadow);
+}
+
+#themes button {
+	width: 100%;
+	justify-content: start;
+	padding-inline: 12px;
+}
+
+#themes [aria-pressed="true"] {
+	color: var(--accent);
+	background: var(--wash);
+}
+
+#themes button svg:last-child {
+	margin-left: auto;
+	width: 16px;
+}
+
+#themes [aria-pressed="false"] svg:last-child {
+	visibility: hidden;
+}
+
+#themes p {
+	margin-top: var(--space-2);
+	padding: var(--space-2) var(--space-2) var(--space-1);
+	border-top: 1px solid var(--line);
+	font-size: 12px;
+	line-height: 1.5;
+	text-align: center;
+	text-wrap: balance;
+}
+
+#appearance svg,
 #help svg,
 .privacy svg,
 #room > p svg {
@@ -226,22 +301,19 @@ header {
 }
 
 .primary {
-	background: linear-gradient(115deg, #7441ee, #6031d4) var(--violet);
-	border-color: #6132d6;
+	background: linear-gradient(115deg, light-dark(#7441ee, #7949eb), light-dark(#6031d4, #6936d7)) var(--solid);
+	border-color: light-dark(#6132d6, #905ffc);
 	color: white;
 	box-shadow:
 		inset 0 1px #ffffff30,
 		0 4px 10px #6938dc21;
-}
-
-.primary {
 	min-height: 48px;
 	width: 100%;
 	font-size: 15px;
 }
 
 .primary:hover:enabled {
-	background: #5626c9;
+	background: light-dark(#5626c9, #7844e4);
 	box-shadow: 0 5px 15px #6938dc33;
 }
 
@@ -278,7 +350,7 @@ p,
 
 .card,
 dialog {
-	background: white;
+	background: var(--surface);
 	border: 0;
 	border-radius: var(--radius);
 	box-shadow:
@@ -306,7 +378,7 @@ textarea {
 
 #toast {
 	background: var(--ink);
-	color: white;
+	color: var(--surface);
 	padding: var(--space-2) var(--space-3);
 	border-radius: var(--inner-radius);
 	max-width: 92vw;
@@ -335,6 +407,15 @@ textarea {
 
 	.brand img {
 		width: 32px;
+	}
+
+	#appearance {
+		min-height: 40px;
+		width: 40px;
+	}
+
+	#themes {
+		right: var(--space-3);
 	}
 
 	#help {

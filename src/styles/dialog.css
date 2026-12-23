@@ -24,7 +24,7 @@ dialog > :is(section, form) {
 }
 
 dialog::backdrop {
-	background: #1d163366;
+	background: light-dark(#1d163366, #06040ecc);
 	backdrop-filter: blur(6px);
 }
 
@@ -55,10 +55,10 @@ dialog::backdrop {
 	height: 44px;
 	margin: -2px -8px -2px 0;
 	padding: 0;
-	border: 5px solid white;
+	border: 5px solid var(--surface);
 	border-radius: 50%;
 	color: var(--muted);
-	background: #f7f6fb;
+	background: var(--raised);
 	outline-offset: -4px;
 }
 
@@ -84,7 +84,7 @@ dialog:where(:has(#scanner:not([hidden]))) {
 	container-type: inline-size;
 	overflow: hidden;
 	border-radius: 14px;
-	background: var(--ink);
+	background: light-dark(#241d41, #100e19);
 }
 
 .camera video {
@@ -133,7 +133,7 @@ dialog:where(:has(#scanner:not([hidden]))) {
 	font-size: 14px;
 }
 
-#stun input {
+#stun-url {
 	width: 100%;
 	border: 1px solid var(--line);
 	border-radius: var(--inner-radius);
@@ -145,20 +145,37 @@ dialog:where(:has(#scanner:not([hidden]))) {
 	font-size: 14px;
 }
 
-#stun input,
+.save-server {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	cursor: pointer;
+	min-height: 44px;
+	margin-top: -8px;
+}
+
+#save-stun {
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--solid);
+	cursor: pointer;
+}
+
+#stun-url,
 #manual textarea {
 	padding: 12px;
 	font-size: 16px;
 	line-height: 1.5;
-	background: #faf9ff;
+	background: var(--field);
 }
 
-#stun input:focus,
+#stun-url:focus,
 #manual textarea:focus {
 	outline: 3px solid var(--wash);
 	outline-offset: 0;
 	border-color: var(--violet);
-	background: white;
+	background: var(--surface);
 }
 
 #confirm > div,
@@ -184,8 +201,8 @@ dialog:where(:has(#scanner:not([hidden]))) {
 }
 
 dialog:has(#confirm:not([hidden])) #dialog-title svg {
-	background: #fff0f3;
-	color: #bb294c;
+	background: var(--danger-wash);
+	color: var(--danger);
 }
 
 dialog:where(:has(#info:not([hidden]))) {

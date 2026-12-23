@@ -67,15 +67,15 @@ main:has(#room:not([hidden])) {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: #8251ea;
+	background: light-dark(#8251ea, #ab88ff);
 	margin-right: var(--space-2);
 	vertical-align: middle;
 }
 
 #status[aria-busy="true"]::before {
 	background: none;
-	border: 2px solid #f4d5a5;
-	border-top-color: #9c5700;
+	border: 2px solid light-dark(#f4d5a5, #704f34);
+	border-top-color: light-dark(#9c5700, #ffc87c);
 }
 
 .offline #status:before {
@@ -88,13 +88,13 @@ main:has(#room:not([hidden])) {
 
 #leave {
 	min-height: 44px;
-	color: #675d7c;
+	color: var(--muted);
 }
 
 #leave:hover {
-	color: #b12251;
-	border-color: #ffc7d9;
-	background: #fff6fa;
+	color: var(--danger);
+	border-color: light-dark(#ffc7d9, #91465d);
+	background: var(--danger-wash);
 }
 
 #room > p {
@@ -109,7 +109,7 @@ main:has(#room:not([hidden])) {
 	gap: var(--space-2);
 	padding: var(--space-2) var(--space-3);
 	border-bottom: 1px solid var(--line);
-	background: #f8f6ff;
+	background: light-dark(#f8f6ff, #2a233f);
 	color: var(--muted);
 	text-align: left;
 	font-size: 13px;
@@ -152,7 +152,7 @@ main:has(#room:not([hidden])) {
 	gap: var(--space-2);
 	padding-inline: var(--space-2);
 	border-bottom: 1px solid var(--line);
-	background: #faf8ff;
+	background: var(--raised);
 	color: var(--accent);
 }
 
@@ -192,8 +192,8 @@ main:has(#room:not([hidden])) {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-3);
-	scrollbar-color: #d7ccec transparent;
-	background: #fbfaff;
+	scrollbar-color: light-dark(#d7ccec, #594c77) transparent;
+	background: light-dark(#fbfaff, #171420);
 }
 
 #empty {
@@ -227,7 +227,7 @@ main:has(#room:not([hidden])) {
 	align-self: start;
 	max-width: 78%;
 	overflow-wrap: anywhere;
-	background: white;
+	background: var(--surface);
 	box-shadow:
 		0 0 0 1px var(--line),
 		0 2px 4px #39206806;
@@ -237,8 +237,8 @@ main:has(#room:not([hidden])) {
 
 #feed .mine {
 	align-self: end;
-	background: #efe9ff;
-	box-shadow: 0 0 0 1px #e1d6fd;
+	background: light-dark(#efe9ff, #392b5c);
+	box-shadow: 0 0 0 1px light-dark(#e1d6fd, #56417f);
 }
 
 .meta {
@@ -248,7 +248,7 @@ main:has(#room:not([hidden])) {
 	gap: var(--space-3);
 	margin-bottom: var(--space-2);
 	font-size: 12px;
-	color: #68607f;
+	color: light-dark(#68607f, #c7bfdc);
 }
 
 .meta small {
@@ -303,8 +303,8 @@ time {
 .actions [download],
 #viewer a,
 #save-all .action {
-	background: var(--violet);
-	border-color: var(--violet);
+	background: var(--solid);
+	border-color: var(--solid);
 	color: white;
 }
 
@@ -312,7 +312,7 @@ time {
 .actions [download]:hover,
 #viewer a:hover,
 #save-all .action:hover {
-	background: #5220be;
+	background: light-dark(#5220be, #6333ce);
 }
 
 article progress {
@@ -334,14 +334,14 @@ article progress {
 	grid-row: span 2;
 	width: 40px;
 	height: 40px;
-	background: #f1ecff;
-	color: #6635d6;
+	background: var(--wash);
+	color: var(--violet);
 	padding: var(--space-2);
 	border-radius: var(--inner-radius);
 }
 
 .mine .file-info svg {
-	background: white;
+	background: var(--surface);
 }
 
 .file-info strong {
@@ -356,11 +356,12 @@ article progress {
 .thumbnail {
 	padding: 0;
 	border: 0;
-	width: min(330px, 100%);
+	width: 100%;
+	max-width: 330px;
 	overflow: hidden;
 	margin-bottom: var(--space-2);
 	cursor: zoom-in;
-	background: #21173b08;
+	background: light-dark(#21173b08, #0e0a1a55);
 }
 
 .thumbnail img {
@@ -368,6 +369,11 @@ article progress {
 	max-width: 100%;
 	max-height: 260px;
 	object-fit: contain;
+}
+
+/* Wrap the filename inside the preview card without widening it. */
+.thumbnail + .file-info {
+	contain: inline-size;
 }
 
 #draft {
@@ -403,7 +409,7 @@ article progress {
 	max-height: 135px;
 	padding: var(--space-2) var(--space-3);
 	line-height: 24px;
-	background: #f8f7fc;
+	background: var(--field);
 	flex: 1;
 	min-width: 0;
 	border-color: transparent;
@@ -412,7 +418,7 @@ article progress {
 #composer textarea:focus {
 	outline: none;
 	border-color: #ab90ee;
-	background: #fff;
+	background: var(--surface);
 }
 
 #composer button {
@@ -433,7 +439,7 @@ article progress {
 }
 
 #attach:hover {
-	background: #e5dcff;
+	background: light-dark(#e5dcff, #48376f);
 }
 
 #latest {
@@ -455,7 +461,7 @@ article progress {
 	align-items: center;
 	justify-content: center;
 	gap: var(--space-2);
-	background: #f6f2fff2;
+	background: light-dark(#f6f2fff2, #211934f2);
 	color: var(--accent);
 	border: 3px dashed var(--violet);
 	border-radius: var(--radius);

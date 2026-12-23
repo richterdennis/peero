@@ -9,6 +9,9 @@ import {
 	ClipboardPaste,
 	QrCode,
 	MonitorSmartphone,
+	Monitor,
+	Sun,
+	Moon,
 	LockKeyhole,
 	Unplug,
 	ArrowDown,
@@ -33,6 +36,7 @@ import { generate, writeLink, readLink, draw, createPeer } from './pairing/pair.
 import { sessionId, maxLinkLength } from './pairing/codec.js';
 import { watch } from './pairing/connection.js';
 import { dialog, setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
+import { setupAppearance } from './ui/appearance.js';
 
 const $ = (selector) => document.querySelector(selector);
 let peer, session, link, disposeSession, toastTimer, stun, recovery;
@@ -44,6 +48,10 @@ createIcons({
 		ClipboardPaste,
 		QrCode,
 		MonitorSmartphone,
+		Monitor,
+		Sun,
+		Moon,
+		Check,
 		LockKeyhole,
 		Unplug,
 		ArrowDown,
@@ -65,6 +73,8 @@ createIcons({
 		X,
 	},
 });
+
+setupAppearance(notify);
 
 function notify(text) {
 	clearTimeout(toastTimer);
@@ -226,24 +236,70 @@ function setupPairing() {
 	$('#local-only').onclick = () => start(null, true);
 }
 
+function savedStun() {
+	try {
+		return localStorage.getItem('peero.stun');
+	}
+	catch {
+		return null;
+	}
+}
+
+function updateSavedStun(choice, previous, wasSaved) {
+	if (!choice.save && !wasSaved) return;
+
+	try {
+		// An older dialog must not undo a change made in another tab.
+		const current = localStorage.getItem('peero.stun');
+		const next = choice.save ? choice.address : null;
+		if (current === next) return;
+		if (current !== previous) return 'Another tab changed the saved server. Its choice was kept.';
+
+		if (choice.save) localStorage.setItem('peero.stun', choice.address);
+		else localStorage.removeItem('peero.stun');
+	}
+	catch {
+		return choice.save
+			? 'Could not save this server. Using it in this tab only.'
+			: 'Could not remove the saved server from this browser.';
+	}
+}
+
 async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	let connection;
+	let storageWarning;
 	if (recovery) {
 		lan = recovery.attempt.lan;
 		connection = new RTCPeerConnection(recovery.stream.configuration());
 	}
-	else if (!lan && (!stun || edit)) {
-		const choice = await chooseStunServer(createPeer, stun);
-		if (!choice) {
-			if (!peer) return start();
-			return;
-		}
-
-		connection = choice.connection;
-		stun = choice.address;
+	else if (lan) {
+		connection = createPeer();
 	}
 	else {
-		connection = createPeer(lan ? undefined : stun);
+		const saved = savedStun();
+		const address = stun || saved;
+		if (address && !edit) {
+			try {
+				connection = createPeer(address);
+				stun = address;
+			}
+			catch {
+				// Let the user correct a stored address the browser rejects.
+			}
+		}
+
+		if (!connection) {
+			const wasSaved = !!saved && saved === address;
+			const choice = await chooseStunServer(createPeer, address ?? '', wasSaved);
+			if (!choice) {
+				if (!peer) return start();
+				return;
+			}
+
+			connection = choice.connection;
+			stun = choice.address;
+			storageWarning = updateSavedStun(choice, saved, wasSaved);
+		}
 	}
 
 	if (!recovery && (!invite || !lan)) localOnly = lan;
@@ -266,6 +322,7 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 
 	const actions = { notify, copy, error, restart, reconnect, back, recovery: recovery?.stream };
 	$('#toast').hidden = true;
+	if (storageWarning) notify(storageWarning);
 	$('#copy svg').replaceWith(createElement(Copy));
 	$('#invite-error').hidden = true;
 	$('.code').hidden = false;

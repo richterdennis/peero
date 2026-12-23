@@ -122,6 +122,52 @@ async function pair(t) {
 	return { host, guest };
 }
 
+async function chooseTheme(page, theme) {
+	await page.click('#appearance');
+
+	const box = await page.locator('#themes').boundingBox();
+	assert.ok(box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+	await page.click(`#themes [value="${theme}"]`);
+	assert.ok(await page.isHidden('#themes'));
+	assert.equal(await page.locator('#themes [aria-pressed="true"]').getAttribute('value'), theme);
+}
+
+test('appearance follows the system, remembers overrides and leaves pairing intact', async (t) => {
+	const page = await pageFor(t, { viewport: { width: 320, height: 720 }, colorScheme: 'dark', hasTouch: true });
+	await page.goto(url);
+
+	const invite = await readCode(page);
+	const background = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+	const dark = await background();
+	await page.emulateMedia({ colorScheme: 'light' });
+
+	const light = await background();
+	assert.notEqual(light, dark);
+	await chooseTheme(page, 'dark');
+	assert.equal(await background(), dark);
+	assert.equal(await readCode(page), invite);
+	await page.reload();
+	await page.waitForSelector('#enlarge:enabled');
+	assert.equal(await background(), dark);
+	await page.click('#help');
+	assert.equal(await page.locator('dialog').evaluate((el) => getComputedStyle(el).colorScheme), 'dark');
+	await page.click('#close');
+	await chooseTheme(page, 'system');
+	assert.equal(await background(), light);
+	await page.emulateMedia({ colorScheme: 'dark' });
+	assert.equal(await background(), dark);
+	assert.equal(await page.evaluate(() => localStorage.getItem('peero.theme')), null);
+});
+
+test('switching themes during a chat keeps the draft and connection', async (t) => {
+	const { host, guest } = await pair(t);
+	await host.fill('#message', 'Across themes');
+	await chooseTheme(host, 'dark');
+	await chooseTheme(guest, 'light');
+	await host.click('#composer .primary');
+	await guest.getByText('Across themes', { exact: true }).waitFor();
+});
+
 test('device tabs, scanner geometry and backdrop dismissal', async (t) => {
 	const host = await pageFor(t);
 	await host.goto(url);
@@ -274,6 +320,41 @@ test('bidirectional messages, links and file downloads', async (t) => {
 	await guest.click('#cancel');
 	await host.click('.brand');
 	assert.doesNotMatch(await host.innerText('#confirm p'), /Save received files/);
+});
+
+test('sent and received photo cards fit panoramic JPEGs and photos with long filenames', async (t) => {
+	const { host, guest } = await pair(t);
+	for (const [sender, width, height, name] of [
+		[host, 3440, 1440, 'panorama.jpg'],
+		[host, 1920, 900, 'IMG_1920_20261223_123456_edited_original_resolution.png'],
+		[guest, 900, 1350, 'IMG_900_20261223_123456_edited_original_resolution.png'],
+	]) {
+		const mimeType = name.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
+		const data = await sender.evaluate(([width, height, mimeType]) => {
+			const canvas = document.createElement('canvas');
+			canvas.width = width;
+			canvas.height = height;
+			return canvas.toDataURL(mimeType).split(',')[1];
+		}, [width, height, mimeType]);
+
+		await sender.setInputFiles('#files', { name, mimeType, buffer: Buffer.from(data, 'base64') });
+		await sender.getByRole('article').filter({ hasText: name }).getByText('You · Delivered').waitFor();
+		for (const page of [host, guest]) {
+			const preview = page.getByRole('button', { name: `View ${name}` });
+			await preview.waitFor();
+
+			const sizes = await preview.evaluate((button) => {
+				const card = button.closest('article');
+				const image = button.querySelector('img');
+				return [card.clientWidth, card.scrollWidth, button.clientWidth, image.clientWidth];
+			});
+			const [card, content, button, image] = sizes;
+			assert.equal(content, card);
+			assert.equal(card, button + 16);
+			assert.ok(image <= 330);
+			if (page === host) assert.equal(button, image);
+		}
+	}
 });
 
 test('tall mobile previews keep the download action visible with a wrapped filename', async (t) => {
@@ -1307,6 +1388,126 @@ test('STUN fallback waits for the scan and preserves unconfirmed messages during
 	await guest.click('#cancel');
 	assert.equal(await guest.inputValue('#message'), 'Keep this draft');
 	assert.ok(await guest.locator('#composer').isVisible());
+});
+
+test('saving a STUN server is optional and keeps local pairing local', async (t) => {
+	const page = await pageFor(t, { viewport: { width: 360, height: 740 } });
+	await page.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor(config) {
+				super({ iceServers: [] });
+				window.servers = config.iceServers;
+			}
+		};
+	});
+
+	await page.goto(url);
+	await page.click('#switch-mode');
+
+	const save = page.getByLabel('Save on this device');
+	assert.equal(await save.isChecked(), false);
+	await save.check();
+	await page.fill('#stun-url', 'turn:invalid.example');
+	await page.click('#stun button');
+	assert.equal(await page.evaluate(() => localStorage.getItem('peero.stun')), null);
+	await page.fill('#stun-url', 'STUN:example.org:3478');
+	await page.click('#stun button');
+	await page.waitForSelector('#discovery');
+	await page.reload();
+	await page.waitForSelector('#lan-mode');
+	assert.deepEqual(await page.evaluate(() => window.servers), []);
+	await page.click('#switch-mode');
+	await page.waitForSelector('#discovery');
+	assert.deepEqual(await page.evaluate(() => window.servers), [{ urls: 'stun:example.org:3478' }]);
+	await page.click('#switch-mode');
+	assert.ok(await save.isChecked());
+	await save.uncheck();
+	await page.click('#close');
+	await page.click('#switch-mode');
+	assert.ok(await save.isChecked());
+	await save.uncheck();
+	await page.click('#stun button');
+	await page.waitForSelector('dialog', { state: 'hidden' });
+	assert.equal(await page.evaluate(() => localStorage.getItem('peero.stun')), null);
+	await page.reload();
+	await page.click('#switch-mode');
+	assert.equal(await page.inputValue('#stun-url'), '');
+	assert.equal(await save.isChecked(), false);
+});
+
+test('a tab-only STUN choice cannot silently replace or remove another tab’s saved server', async (t) => {
+	const context = await browser.newContext();
+	t.after(() => context.close());
+	context.setDefaultTimeout(12000);
+	await context.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor() {
+				super({ iceServers: [] });
+			}
+		};
+	});
+
+	const page = await context.newPage();
+	await page.goto(url);
+	await page.click('#switch-mode');
+	await page.fill('#stun-url', 'stun:temporary.example');
+	await page.click('#stun button');
+
+	const other = await context.newPage();
+	await other.goto(url);
+	await other.click('#switch-mode');
+	await other.fill('#stun-url', 'stun:saved.example');
+	await other.check('#save-stun');
+	await other.click('#stun button');
+	await other.waitForSelector('#discovery');
+	await page.bringToFront();
+	await page.click('#switch-mode');
+	assert.equal(await page.inputValue('#stun-url'), 'stun:temporary.example');
+	assert.equal(await page.isChecked('#save-stun'), false);
+	await page.click('#stun button');
+	assert.equal(await page.evaluate(() => localStorage.getItem('peero.stun')), 'stun:saved.example');
+
+	await page.reload();
+	await page.click('#switch-mode');
+	await page.waitForSelector('#discovery');
+	await page.click('#switch-mode');
+	await page.uncheck('#save-stun');
+	await other.bringToFront();
+	await other.click('#switch-mode');
+	await other.fill('#stun-url', 'stun:new.example');
+	await other.click('#stun button');
+	await page.bringToFront();
+	await page.click('#stun button');
+	assert.match(await page.innerText('#toast'), /Another tab/);
+	assert.equal(await page.evaluate(() => localStorage.getItem('peero.stun')), 'stun:new.example');
+});
+
+test('blocked storage keeps appearance and STUN usable without promising persistence', async (t) => {
+	const page = await pageFor(t);
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'localStorage', {
+			get() {
+				throw new DOMException('Storage blocked', 'SecurityError');
+			},
+		});
+
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor() {
+				super({ iceServers: [] });
+			}
+		};
+	});
+
+	await page.goto(url);
+	await chooseTheme(page, 'dark');
+	assert.match(await page.textContent('#themes p'), /this tab only/);
+	await page.click('#switch-mode');
+	await page.fill('#stun-url', 'stun:temporary.example');
+	await page.check('#save-stun');
+	await page.click('#stun button');
+	await page.waitForSelector('#discovery');
+	assert.match(await page.innerText('#toast'), /this tab only/);
+	await page.waitForSelector('#enlarge:enabled');
 });
 
 test('Device B can configure STUN before scanning and reuse its own server', async (t) => {

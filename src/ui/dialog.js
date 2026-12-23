@@ -70,14 +70,16 @@ export function preview(url, name, onDownload = null) {
 	}, { once: true });
 }
 
-export function chooseStunServer(createPeer, currentAddress = '') {
+export function chooseStunServer(createPeer, currentAddress = '', saved = false) {
 	const form = $('#stun');
 	const input = $('#stun-url');
+	const save = $('#save-stun');
 	const { promise, resolve } = Promise.withResolvers();
 	const signal = show('#stun');
 
 	input.setCustomValidity('');
 	input.value = currentAddress;
+	save.checked = saved;
 	input.focus();
 	input.oninput = () => input.setCustomValidity('');
 
@@ -87,7 +89,7 @@ export function chooseStunServer(createPeer, currentAddress = '') {
 			const address = input.value.trim().replace(/^stun:/i, 'stun:');
 			if (!address) throw new TypeError();
 
-			resolve({ connection: createPeer(address), address });
+			resolve({ connection: createPeer(address), address, save: save.checked });
 			dialog.close();
 		}
 		catch {

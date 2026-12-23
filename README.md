@@ -14,6 +14,8 @@ Start with both devices on the same trusted network. A computer on Ethernet and 
 
 The two scans let each browser tell the other how to connect without a signaling server. Either device can send files once connected. Peero remembers your device tab across retries and new sessions until you reload or close the page.
 
+Peero follows your system’s light or dark theme. Open **Appearance** next to **How it works** to choose **Light** or **Dark** for this browser. Choosing **System** clears the saved preference.
+
 **No camera?** Copy the invite from Device A and send it privately to Device B. Choose **Paste invite link** on Device B, then copy its reply back to the original tab on Device A and choose **Paste reply**. You can mix scans and pasted links.
 
 ## Send and save files
@@ -49,7 +51,8 @@ Keep both tabs open. If a picker or another app interrupts the connection, retur
 - Peero processes camera frames locally. It does not scan received files for malware.
 - By default, Peero looks for a direct connection on the local network without contacting a STUN server. Guest Wi-Fi isolation, VPNs, firewalls and browser permissions can prevent devices from reaching each other.
 - To try **different networks**, select **Different networks?** on Device A before sharing the invite. On Device B, you can choose a STUN server before scanning or enter one when prompted. Use Peero’s scanner or paste the invite in the same browser tab to reuse your choice. The selected address appears above the device tabs.
-- Each device chooses its own trusted STUN server. The server sees that device’s public IP address. Peero remembers the address in this tab across retries and new sessions until you reload or close the tab. Local-only pairing skips STUN without clearing the address. Pairing links never include the server address. If the networks block a direct route, pairing fails.
+- Each device chooses its own trusted STUN server. The server sees that device’s public IP address. Pairing links never include the server address. If the networks block a direct route, pairing fails.
+- Peero remembers the server in this tab until you reload or close it. Check **Save on this device** to reuse it in this browser on future visits. To forget it, select **Change server**, uncheck the box and select **Use server**. Local-only pairing skips STUN without clearing the address.
 
 Device B briefly checks whether it can reach Device A before showing the reply. If the check succeeds, Peero keeps that connection. Otherwise, Peero prepares a fresh reply that waits for Device A to initiate. This works the same way with or without STUN. If **Connect from here** appears, use it only if the devices are still waiting after Device A scans the reply.
 
