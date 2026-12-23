@@ -102,6 +102,52 @@ button:disabled {
 	cursor: default;
 }
 
+button[aria-busy="true"] {
+	opacity: 1;
+	cursor: progress;
+	box-shadow: none;
+}
+
+.qr-spinner::before,
+#camera-loading::before,
+button[aria-busy="true"]::before {
+	content: "";
+	border: 2px solid color-mix(in srgb, currentColor 20%, transparent);
+	border-top-color: currentColor;
+	border-radius: 50%;
+}
+
+#camera-loading::before,
+button[aria-busy="true"]::before {
+	width: 14px;
+	height: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.qr-spinner::before,
+	#camera-loading::before,
+	button[aria-busy="true"]::before {
+		animation: spin 0.85s linear infinite;
+	}
+
+	#qr-loading,
+	#camera-loading {
+		animation: reveal 0.16s 0.18s backwards;
+	}
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(1turn);
+	}
+}
+
+@keyframes reveal {
+	from {
+		opacity: 0;
+	}
+}
+
 button:hover:enabled {
 	background: var(--wash);
 }
@@ -235,11 +281,6 @@ textarea {
 	padding: var(--space-2);
 	border: 1px solid var(--line);
 	border-radius: var(--inner-radius);
-}
-
-#error {
-	color: #9e2443;
-	margin: var(--space-3) auto;
 }
 
 #toast,

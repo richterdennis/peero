@@ -118,7 +118,7 @@ export function chat(copy, preview) {
 			label.textContent = `${mine ? 'You' : 'Peer'} · ${status}`;
 		}
 
-		function thumbnail(url, name, { temporary = false } = {}) {
+		function thumbnail(url, name, { temporary = false, onDownload } = {}) {
 			if (!images.test(name)) return;
 
 			const image = document.createElement('img');
@@ -128,7 +128,7 @@ export function chat(copy, preview) {
 			const button = document.createElement('button');
 			button.className = 'thumbnail';
 			button.setAttribute('aria-label', `View ${name}`);
-			button.onclick = () => preview(url, name);
+			button.onclick = () => preview(url, name, onDownload);
 			button.append(image);
 
 			image.onload = () => {
@@ -150,7 +150,7 @@ export function chat(copy, preview) {
 		body.textContent = text;
 
 		const row = entry(mine, body);
-		row.actions.append(action('Copy', () => copy(text)));
+		row.actions.append(action('Copy', (event) => copy(text, event.currentTarget)));
 
 		if (/^https?:\/\/\S+$/i.test(text) && URL.canParse(text)) {
 			const link = action('Open link');

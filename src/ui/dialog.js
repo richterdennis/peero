@@ -50,18 +50,21 @@ dialog.onclose = () => {
 	current?.abort();
 };
 
-export function preview(url, name) {
+export function preview(url, name, onDownload = null) {
+	const signal = show('#viewer');
 	$('#viewer img').src = url;
 	$('#viewer img').alt = name;
 	$('#viewer strong').textContent = name;
 	$('#viewer a').href = url;
 	$('#viewer a').download = name;
-	show('#viewer').addEventListener('abort', () => {
+	$('#viewer a').onclick = onDownload;
+	signal.addEventListener('abort', () => {
 		$('#viewer img').removeAttribute('src');
 		$('#viewer img').alt = '';
 		$('#viewer strong').textContent = '';
 		$('#viewer a').removeAttribute('href');
 		$('#viewer a').removeAttribute('download');
+		$('#viewer a').onclick = null;
 	}, { once: true });
 }
 
@@ -129,11 +132,10 @@ if (!('closedBy' in dialog)) {
 $('#help').onclick = () => show('#info');
 
 export function setupPairingDialogs(accept, error) {
-	$('#leave').onclick = () => show('#confirm');
-
 	$('#enlarge').onclick = () => {
+		const signal = show('#large');
 		$('#large').src = $('#qr').toDataURL();
-		show('#large').addEventListener('abort', () => $('#large').removeAttribute('src'), { once: true });
+		signal.addEventListener('abort', () => $('#large').removeAttribute('src'), { once: true });
 	};
 
 	let expected;
@@ -165,6 +167,7 @@ export function setupPairingDialogs(accept, error) {
 			'#scanner',
 			expected === 'offer' ? 'Scan the invite code' : 'Scan the reply code',
 		);
+		$('#camera-loading').hidden = false;
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({
 				video: {
@@ -188,6 +191,9 @@ export function setupPairingDialogs(accept, error) {
 
 			video.srcObject = stream;
 			await video.play();
+			if (signal.aborted || !dialog.open) return;
+
+			$('#camera-loading').hidden = true;
 
 			const track = stream.getVideoTracks()[0];
 			if (track.getCapabilities?.().focusMode?.includes('continuous')) {
@@ -207,11 +213,13 @@ export function setupPairingDialogs(accept, error) {
 		catch {
 			if (signal.aborted || !dialog.open) return;
 
-			const reason = video.srcObject
-				? 'Scanner could not start. Refresh Peero or paste the pairing link.'
-				: 'Camera unavailable. Allow camera access or paste the pairing link.';
+			const started = !!video.srcObject;
 			dialog.close();
-			error(reason);
+			error({
+				title: started ? 'Scanner could not start' : 'Camera unavailable',
+				message: started ? 'Reopen the scanner or paste the pairing link.' : 'Allow camera access or paste the pairing link.',
+				dismissible: true,
+			});
 		}
 	}
 }

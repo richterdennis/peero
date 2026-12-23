@@ -91,41 +91,44 @@ export function connectionError(peer, checks, attempt = {}) {
 	const remoteDescription = attempt.offer ?? peer.remoteDescription;
 	const local = routes(localDescription);
 	const remote = routes(remoteDescription);
-	const details = `This device: ${local}. Other device: ${remote}. ICE: ${peer.iceConnectionState}. Checks sent: ${checks.sent ?? 'unknown'}, received: ${checks.received ?? 'unknown'}, replies: ${checks.replies ?? 'unknown'}.`;
+	const details = {
+		'This device': local,
+		'Other device': remote,
+		'ICE state': peer.iceConnectionState,
+		'Checks sent': checks.sent ?? 'Unknown',
+		'Checks received': checks.received ?? 'Unknown',
+		'Replies': checks.replies ?? 'Unknown',
+	};
 
 	if (checks.reached || iceConnected(peer)) {
-		return (
-			`A network path worked, but the data channel did not open. Start over and exchange fresh codes. ${details}`
-		);
+		return {
+			title: 'The data channel did not open',
+			message: 'The devices reached each other. Start over on both devices and exchange fresh codes.',
+			details,
+		};
 	}
 
-	const reason =
-		peer.localDescription?.type === 'answer'
-			? 'The first device did not connect.'
-			: 'No direct route opened.';
+	const title = peer.localDescription?.type === 'answer'
+		? 'Device A did not connect'
+		: 'Could not connect to Device B';
+	const retry = attempt.lan ? 'Try a custom STUN server' : 'Try a new LAN-only invite';
+	const failure = (message) => ({ title, message, details, retry });
+
 	if (attempt.lan) {
 		const left = privatePrefixes(localDescription);
 		const right = privatePrefixes(remoteDescription);
 		if (left.length && right.length && !left.some((prefix) => right.includes(prefix))) {
-			return (
-				`${reason} The devices advertised different IPv4 ranges. Check whether one is using guest Wi-Fi, a second router or a VPN. ${details}`
-			);
+			return failure('The devices advertised different IPv4 ranges. Check for guest Wi-Fi, a second router or a VPN.');
 		}
 	}
 
 	if (checks.sent && checks.replies === 0 && checks.received === 0) {
-		return (
-			`${reason} No checks came back. Try both devices on another trusted network to check for isolation or UDP filtering. ${details}`
-		);
+		return failure('No checks came back. Try connecting both devices to the same trusted network and start over.');
 	}
 
 	if (local === 'mDNS' && remote === 'mDNS') {
-		return (
-			`${reason} Only local device names were available. Check local network discovery. ${details}`
-		);
+		return failure('Only local device names were available. Check that both browsers can discover devices on the network.');
 	}
 
-	return (
-		`${reason} Keep both tabs active and scan the new reply promptly. ${details}`
-	);
+	return failure('Start over on both devices and exchange fresh codes. Keep both tabs open while connecting.');
 }

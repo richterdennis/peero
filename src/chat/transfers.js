@@ -7,9 +7,18 @@ const chunk = 16384;
 const batch = MiB;
 
 function sizeLabel(n) {
-	if (n < 1024) return `${n} B`;
+	if (n < 1024) return `${Math.round(n)} B`;
 	if (n < MiB) return `${(n / 1024).toFixed(1)} KiB`;
+	if (n >= 1024 * MiB) return `${(n / (1024 * MiB)).toFixed(2)} GiB`;
 	return `${(n / MiB).toFixed(2)} MiB`;
+}
+
+function timeLeft(seconds) {
+	if (seconds < 60) return `${seconds}s`;
+
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 function fileRow(entry, mine, name, size) {
@@ -29,16 +38,25 @@ function fileRow(entry, mine, name, size) {
 		}
 	}
 
-	let started;
+	let sampledAt, sampledBytes = 0, speed = 0;
 	function progress(done) {
-		started ??= performance.now();
 		bar.hidden = false;
 		bar.value = done;
 
-		const speed = (done * 1000) / Math.max(1, performance.now() - started);
-		const eta = Math.ceil((size - done) / speed);
-		const stats = done
-			? ` · ${sizeLabel(speed)}/s · ${eta}s left`
+		// Group fast batches and give recent throughput more weight than old samples.
+		const now = performance.now();
+		sampledAt ??= now;
+
+		const elapsed = now - sampledAt;
+		if (elapsed >= 500) {
+			const rate = (done - sampledBytes) * 1000 / elapsed;
+			speed = speed ? speed * 0.7 + rate * 0.3 : rate;
+			sampledAt = now;
+			sampledBytes = done;
+		}
+
+		const stats = speed
+			? ` · ${sizeLabel(speed)}/s · ${timeLeft(Math.ceil((size - done) / speed))} left`
 			: '';
 
 		row.update(
@@ -57,9 +75,10 @@ function fileRow(entry, mine, name, size) {
 
 // Each direction has one active file. Only a pull authorizes the next batch.
 // The receiver waits for disk writes before requesting more data.
-export function transfers(entry, send) {
+export function transfers(entry, send, changed) {
 	const queue = [];
 	const urls = [];
+	const downloads = new Set();
 	let outgoing, incoming;
 	let buffered = 0;
 
@@ -71,6 +90,7 @@ export function transfers(entry, send) {
 
 	function next() {
 		outgoing = queue.shift();
+		changed();
 		if (!outgoing) return;
 
 		const job = outgoing;
@@ -154,6 +174,7 @@ export function transfers(entry, send) {
 		if (incoming !== job) return;
 
 		incoming = null;
+		changed();
 		job.row.finish(label);
 		if (job.writer && status !== 'saved') job.writer.abort().catch(() => {});
 		if (status) send({ type: 'result', id: job.id, status });
@@ -196,11 +217,16 @@ export function transfers(entry, send) {
 			new Blob(job.parts, { type: 'application/octet-stream' }),
 		);
 		link.download = job.name;
+		downloads.add(link.href);
+		link.onclick = () => {
+			downloads.delete(link.href);
+			changed();
+		};
 
 		buffered += job.size;
 		end(job, 'Received', 'received');
 		job.row.actions.append(link);
-		job.row.thumbnail(link.href, job.name);
+		job.row.thumbnail(link.href, job.name, { onDownload: link.onclick });
 	}
 
 	function offer({ id, size, name }) {
@@ -228,6 +254,7 @@ export function transfers(entry, send) {
 		});
 		if (!size) return saveInMemory(job);
 
+		changed();
 		if (size < threshold && buffered + size <= memoryBudget) {
 			job.row.buttons({ Cancel: () => end(job, 'Canceled', 'canceled') });
 			return request(job);
@@ -280,6 +307,7 @@ export function transfers(entry, send) {
 
 		// All bytes are local. Only the writer can determine the final result.
 		job.finalizing = true;
+		changed();
 		job.row.finish('Finishing save…');
 		try {
 			await job.writer.close();
@@ -291,6 +319,12 @@ export function transfers(entry, send) {
 	}
 
 	return {
+		get active() {
+			return !!(outgoing || (incoming && !incoming.finalizing));
+		},
+		get awaitingDownload() {
+			return downloads.size;
+		},
 		enqueue(id, file) {
 			const row = fileRow(entry, true, file.name, file.size);
 			if (file.size < threshold && images.test(file.name)) {
@@ -322,6 +356,7 @@ export function transfers(entry, send) {
 			if (incoming && !incoming.finalizing) end(incoming, 'Interrupted');
 			outgoing?.row.finish('Delivery unconfirmed');
 			outgoing = null;
+			changed();
 			for (const job of queue.splice(0)) job.row.finish('Not sent');
 		},
 	};

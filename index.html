@@ -74,15 +74,39 @@
 						role="tabpanel"
 						aria-labelledby="tab-a"
 					>
+						<section
+							id="invite-error"
+							class="device"
+							hidden
+						>
+							<span class="error-icon" aria-hidden="true"><i data-lucide="circle-alert"></i></span>
+							<div role="alert">
+								<h2>Could not create an invite</h2>
+								<p></p>
+							</div>
+							<button class="primary"><i data-lucide="rotate-ccw"></i>Try again</button>
+						</section>
 						<section class="device code">
 							<p id="code-hint">On the other device, choose Device B and scan this invite.</p>
-							<button
-								id="enlarge"
-								aria-label="Enlarge QR code"
-								disabled
-							>
-								<canvas id="qr"></canvas>
-							</button>
+							<div class="qr-slot">
+								<div
+									id="qr-loading"
+									role="status"
+									hidden
+								>
+									<span class="qr-spinner" aria-hidden="true"><i data-lucide="qr-code"></i></span>
+									<strong></strong>
+									<span class="loading-detail"></span>
+								</div>
+								<button
+									id="enlarge"
+									aria-label="Enlarge QR code"
+									disabled
+									hidden
+								>
+									<canvas id="qr"></canvas>
+								</button>
+							</div>
 							<p
 								id="pairing-status"
 								role="status"
@@ -167,7 +191,8 @@
 						<div id="empty">
 							<i data-lucide="folder-up"></i>
 							<h2>Ready to share</h2>
-							<p>Choose a file or send a message below.</p>
+							<p>Send a message, attach a file or paste an image.</p>
+							<p class="drop-hint">You can also drop files here.</p>
 						</div>
 					</div>
 					<button
@@ -215,12 +240,29 @@
 					clears on refresh.
 				</p>
 			</section>
-			<p
+			<section
 				id="error"
-				role="alert"
+				class="card"
+				aria-labelledby="error-title"
 				hidden
-			></p>
-			<a id="retry-mode" hidden></a>
+			>
+				<span class="error-icon" aria-hidden="true"><i data-lucide="circle-alert"></i></span>
+				<div role="alert">
+					<h2 id="error-title"></h2>
+					<p id="error-message"></p>
+				</div>
+				<button id="dismiss-error" aria-label="Dismiss error"><i data-lucide="x"></i></button>
+				<details hidden>
+					<summary>Connection details<i data-lucide="chevron-down"></i></summary>
+					<dl></dl>
+				</details>
+				<button id="restart" class="primary"><i data-lucide="rotate-ccw"></i>Start over</button>
+				<button
+					id="retry-mode"
+					class="outline"
+					hidden
+				></button>
+			</section>
 		</main>
 		<div id="drop-zone"><i data-lucide="folder-up"></i>Drop files to send</div>
 		<dialog closedby="any" aria-labelledby="dialog-title">
@@ -283,6 +325,11 @@
 			</section>
 			<section id="scanner" hidden>
 				<div class="camera">
+					<div
+						id="camera-loading"
+						role="status"
+						hidden
+					>Starting camera…</div>
 					<video
 						muted
 						playsinline
@@ -352,7 +399,7 @@
 				data-title="End this session?"
 				hidden
 			>
-				<p>Unsaved files and messages will be lost on this device.</p>
+				<p aria-live="polite"></p>
 				<div>
 					<button id="cancel" class="outline">Cancel</button>
 					<a class="action" href="./">End session</a>

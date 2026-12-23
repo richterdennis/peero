@@ -2,6 +2,8 @@
 import './style.css';
 import {
 	createIcons,
+	createElement,
+	Check,
 	Globe,
 	Wifi,
 	ClipboardPaste,
@@ -14,6 +16,8 @@ import {
 	Download,
 	RotateCcw,
 	ArrowRight,
+	CircleAlert,
+	ChevronDown,
 	CircleHelp,
 	Copy,
 	ScanLine,
@@ -45,6 +49,8 @@ createIcons({
 		Download,
 		RotateCcw,
 		ArrowRight,
+		CircleAlert,
+		ChevronDown,
 		CircleHelp,
 		Copy,
 		ScanLine,
@@ -63,26 +69,50 @@ function notify(text) {
 	toastTimer = setTimeout(() => ($('#toast').hidden = true), 4000);
 }
 
-function error(text) {
-	$('#error').hidden = false;
-	$('#error').textContent = `${text} `;
+function error({ title, message, details, retry, dismissible = false, restartable = true }) {
+	const panel = $('#error');
+	panel.hidden = false;
+	panel.classList.toggle('inline-error', dismissible);
+	$('#error-title').textContent = title;
+	$('#error-message').textContent = message;
+	$('#dismiss-error').hidden = !dismissible;
+	$('#restart').hidden = dismissible || !restartable;
+	$('#retry-mode').hidden = !retry;
+	$('#retry-mode').textContent = retry ?? '';
 
-	const restart = document.createElement('a');
-	restart.href = './';
-	if (session) restart.onclick = resetPairing;
-	restart.textContent = 'Start over';
-	$('#error').append(restart);
-	$('#error').scrollIntoView({ block: 'nearest' });
+	const disclosure = $('#error details');
+	disclosure.open = false;
+	disclosure.hidden = !details;
+
+	const list = $('#error dl');
+	list.replaceChildren();
+	for (const [label, value] of Object.entries(details ?? {})) {
+		const term = document.createElement('dt');
+		const description = document.createElement('dd');
+		term.textContent = label;
+		description.textContent = value;
+		list.append(term, description);
+	}
+
+	panel.scrollIntoView({ block: 'nearest' });
 }
 
-async function copy(text) {
+async function copy(text, button) {
+	const attempt = session;
 	try {
 		await navigator.clipboard.writeText(text);
-		notify('Copied to clipboard');
 	}
 	catch {
-		window.prompt('Copy this text', text);
+		if (attempt === session) window.prompt('Copy this text', text);
+		return;
 	}
+
+	if (attempt !== session || !button.isConnected) return;
+
+	const check = createElement(Check);
+	button.querySelector('svg').replaceWith(check);
+	setTimeout(() => check.replaceWith(createElement(Copy)), 1600);
+	notify('Copied to clipboard');
 }
 
 const initialMain = $('main').cloneNode(true);
@@ -136,14 +166,14 @@ function setupPairing() {
 		};
 	}
 
-	$('#copy').onclick = () => copy(link);
+	$('#copy').onclick = (event) => copy(link, event.currentTarget);
 	$('.brand').onclick = resetPairing;
 	$('#guest a').onclick = resetPairing;
 	$('#new-invite').onclick = resetPairing;
-	$('#retry-mode').onclick = (event) => {
-		event.preventDefault();
-		restart(!session.lan);
-	};
+	$('#invite-error button').onclick = resetPairing;
+	$('#restart').onclick = resetPairing;
+	$('#dismiss-error').onclick = () => $('#error').hidden = true;
+	$('#retry-mode').onclick = () => restart(!session.lan);
 
 	$('#switch-mode').onclick = () => start(null, false, !session.lan);
 	$('#local-only').onclick = () => start(null, true);
@@ -171,7 +201,7 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	disposeSession?.();
 	peer = connection;
 	$('#pair').hidden = false;
-	$('#error').hidden = $('#retry-mode').hidden = true;
+	$('#error').hidden = true;
 
 	$('#discovery').hidden = lan;
 	$('#discovery strong').textContent = stun ?? '';
@@ -184,14 +214,23 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 	session = attempt;
 
 	const actions = { notify, copy, error, restart };
+	$('#toast').hidden = true;
+	$('#copy svg').replaceWith(createElement(Copy));
+	$('#invite-error').hidden = true;
+	$('.code').hidden = false;
 	$('#reverse-checks').hidden = true;
 	$('#pairing-status').hidden = $('#new-invite').hidden = true;
 	link = undefined;
 	$('#guest').hidden = !invite;
 	$('#scan').hidden = $('#paste-reply').hidden = !!invite;
 	$('#join').hidden = !!invite;
-	$('#scan').disabled = $('#copy').disabled = $('#enlarge').disabled = true;
-	$('#qr').width = $('#qr').height = 1;
+	$('#scan').disabled = $('#paste-reply').disabled = $('#copy').disabled = true;
+	$('#enlarge').hidden = $('#enlarge').disabled = true;
+	$('.qr-slot').hidden = $('#qr-loading').hidden = false;
+	$('#qr-loading strong').textContent = invite ? 'Creating reply code…' : 'Creating invite code…';
+	$('.loading-detail').textContent = lan
+		? 'Checking local network routes'
+		: 'Finding network routes with STUN';
 
 	if (invite) {
 		$('#title').textContent = 'Show your reply';
@@ -201,7 +240,7 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 		$('#tab-b').disabled = false;
 		selectTab($('#tab-b'));
 		$('#tab-a').disabled = true;
-		$('#code-hint').textContent = 'Preparing connection…';
+		$('#code-hint').textContent = 'On Device A, select Scan reply code and scan this code.';
 		$('#copy span').textContent = 'Copy reply link';
 	}
 
@@ -222,41 +261,49 @@ async function start(invite, lan = invite?.lan ?? true, edit = false) {
 		attempt.description = result.description;
 		link = writeLink(attempt);
 		disposeSession = watch(result, attempt, actions);
-		if (invite) $('#code-hint').textContent = 'On Device A, select Scan reply code and scan this code.';
 
-		$('#copy').disabled = $('#scan').disabled = false;
+		$('#copy').disabled = $('#scan').disabled = $('#paste-reply').disabled = false;
 		await draw($('#qr'), link);
 		if (connection !== peer) return;
 
 		$('#qr').removeAttribute('style');
-		$('#enlarge').disabled = false;
+		$('#qr-loading').hidden = true;
+		$('#enlarge').hidden = $('#enlarge').disabled = false;
 	}
 	catch (failure) {
 		if (connection === peer) {
-			if (!link) connection.close();
-			if (invite && !link) {
-				$('#code-hint').textContent = 'Could not prepare a reply. Start over to try again.';
-			}
-
-			if (failure instanceof RangeError && !link) {
-				error('Pairing data is too large to share. Try again with fewer active network adapters.');
+			$('.qr-slot').hidden = $('#qr-loading').hidden = true;
+			if (link) {
+				error({ title: 'QR code too large', message: 'Copy the link and share it privately with the other device.', dismissible: true });
 				return;
 			}
 
-			error(
-				failure.message === 'No local network address available.'
-					? 'The browser did not provide a private IPv4 address or local device name. Try Different networks on Device A.'
-					: link && !$('#copy').disabled
-						? 'QR code too large. Copy the link instead.'
-						: 'Pairing unavailable. Check your network and WebRTC settings.',
-			);
+			connection.close();
+
+			const message = failure instanceof RangeError
+				? 'Pairing data is too large. Try again with fewer active network adapters.'
+				: failure.message === 'No local network address available.'
+					? 'Your browser could not find a local address. Check your network connection or try a STUN server on both devices.'
+					: 'Check your network connection and browser permissions, then try again.';
+			if (!invite) {
+				$('.code').hidden = true;
+				$('#invite-error').hidden = false;
+				$('#invite-error p').textContent = message;
+				return;
+			}
+
+			$('#pair').hidden = true;
+			error({
+				title: 'Could not create a reply',
+				message,
+				retry: lan ? 'Try a custom STUN server' : 'Try a new LAN-only invite',
+			});
 		}
 	}
 }
 
 async function accept(value, expected) {
 	const connection = peer;
-	$('#error').hidden = true;
 	try {
 		const input = readLink(value);
 		if (expected && input.description.type !== expected) throw Error();
@@ -278,6 +325,7 @@ async function accept(value, expected) {
 		await connection.setRemoteDescription(input.description);
 		if (connection !== peer || !$('#room').hidden) return;
 
+		$('#error').hidden = true;
 		$('#switch-mode').hidden = $('#local-only').hidden = true;
 		selectTab($('#tab-a'));
 		$('#tab-b').disabled = $('#scan').disabled = $('#paste-reply').disabled = true;
@@ -285,15 +333,18 @@ async function accept(value, expected) {
 		$('#new-invite').hidden = false;
 		$('#code-hint').textContent = 'Reply received. Keep both devices open until connected.';
 		$('#scan').textContent = 'Connecting…';
+		$('#scan').ariaBusy = 'true';
 	}
 	catch {
 		if (connection !== peer) return;
 
-		error(
-			expected === 'offer'
+		error({
+			title: 'Invalid pairing link',
+			message: expected === 'offer'
 				? 'Use the invite from Device A.'
-				: 'Invalid or mismatched pairing link. Use the reply for this invitation.',
-		);
+				: session ? 'Use the reply for this invitation.' : 'Open an invite from Device A or start a new pairing.',
+			dismissible: !$('#pair').hidden,
+		});
 	}
 }
 
@@ -316,7 +367,7 @@ if (joining) history.replaceState(null, '', location.pathname);
 
 if (!isSecureContext || !window.RTCPeerConnection) {
 	$('#pair').hidden = true;
-	error('Open Peero over HTTPS or localhost in a current WebRTC browser.');
+	error({ title: 'WebRTC unavailable', message: 'Open Peero over HTTPS or localhost in a current WebRTC browser.', restartable: false });
 }
 else if (
 	!Uint8Array.prototype.toBase64
@@ -327,7 +378,7 @@ else if (
 	|| !AbortSignal.prototype.throwIfAborted
 ) {
 	$('#pair').hidden = true;
-	error("Update your browser to use Peero's QR codes and pairing links.");
+	error({ title: 'Browser update needed', message: "Update your browser to use Peero's QR codes and pairing links.", restartable: false });
 }
 else {
 	setupPairing();

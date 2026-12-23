@@ -5,7 +5,7 @@ import { share } from '../chat/share.js';
 const $ = (selector) => document.querySelector(selector);
 
 export function watch({ peer: connection, channel: outgoing, startChecks }, attempt, { notify, copy, error, restart }) {
-	let channel, slowTimer, sampling, disposeChat;
+	let channel, slowTimer, sampling, chat;
 	let finished = false;
 	const checks = { reached: iceConnected(connection) };
 	const sample = () => collectChecks(connection, checks).catch(() => {});
@@ -62,6 +62,7 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 		$('#reverse-checks').hidden = false;
 		hint.textContent = 'After Device A scans the reply, tap Connect from here if the devices are still waiting.';
 		button.disabled = false;
+		button.ariaBusy = 'false';
 		button.textContent = 'Connect from here';
 
 		async function run() {
@@ -70,6 +71,7 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 			scheduleSlowConnectionHint();
 			hint.textContent = 'Keep both devices open until connected.';
 			button.disabled = true;
+			button.ariaBusy = 'true';
 			button.textContent = 'Checking connection…';
 			try {
 				await startChecks();
@@ -97,7 +99,8 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 	function dispose() {
 		stopWatching();
 		$('#confirm a').onclick = null;
-		disposeChat?.();
+		chat?.dispose();
+		chat = null;
 		// Give an outgoing leave message time to drain without delaying the new UI.
 		if (channel?.readyState === 'closing') {
 			const timer = setTimeout(() => connection.close(), 1000);
@@ -148,18 +151,11 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 			await sample();
 			if (connection.signalingState === 'closed') return;
 
-			error(
-				connectionError(connection, checks, attempt),
-			);
-
-			$('#retry-mode').hidden = checks.reached === true;
-			$('#retry-mode').href = attempt.lan ? '?lan=0' : '?lan=1';
-			$('#retry-mode').textContent = attempt.lan
-				? 'Try a custom STUN server'
-				: 'Try a new LAN-only invite';
+			error(connectionError(connection, checks, attempt));
 		}
 		else {
 			$('#status').textContent = 'Disconnected';
+			$('#status').ariaBusy = 'false';
 			$('#room').classList.add('offline');
 			$('#leave span').textContent = 'Start over';
 			$('#composer').hidden = true;
@@ -173,14 +169,21 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 
 		if (connection.connectionState === 'failed') return close();
 
-		if (connection.connectionState === 'disconnected' && !$('#room').hidden) {
-			$('#status').textContent = 'Reconnecting…';
-		}
+		if (!chat || !['disconnected', 'connected'].includes(connection.connectionState)) return;
 
-		if (connection.connectionState === 'connected') {
-			$('#status').textContent = 'Connected';
-		}
+		const reconnecting = connection.connectionState === 'disconnected';
+		$('#status').ariaBusy = String(reconnecting);
+		$('#status').textContent = reconnecting ? 'Reconnecting…' : 'Connected';
+		chat.setReconnecting(reconnecting);
 	};
+
+	function refreshWarning() {
+		if (!chat || !dialog.open || $('#confirm').hidden) return;
+
+		const warning = $('#confirm p');
+		const text = chat.leaveWarning();
+		if (warning.textContent !== text) warning.textContent = text;
+	}
 
 	function open() {
 		if (finished) return;
@@ -191,8 +194,10 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 
 		$('#error').hidden = $('#pair').hidden = true;
 		$('#room').hidden = false;
-		$('.brand').onclick = (event) => {
+		chat = share(channel, notify, copy, preview, refreshWarning);
+		$('#leave').onclick = $('.brand').onclick = (event) => {
 			event.preventDefault();
+			$('#confirm p').textContent = chat.leaveWarning();
 			show('#confirm');
 		};
 
@@ -202,8 +207,6 @@ export function watch({ peer: connection, channel: outgoing, startChecks }, atte
 			dialog.close();
 			restart();
 		};
-
-		disposeChat = share(channel, notify, copy, preview);
 	}
 
 	function attach(dataChannel) {

@@ -2,15 +2,16 @@ import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { transfers } from './transfers.js';
 
-export function share(channel, notify, copy, preview) {
+export function share(channel, notify, copy, preview, refreshWarning) {
 	const { entry, showText, dispose } = chat(copy, preview);
 	const pending = new Map();
 	const seen = new Set();
 	let nextId = 0;
+	let reconnecting = false;
 
 	channel.binaryType = 'arraybuffer';
 
-	const transfer = transfers(entry, send);
+	const transfer = transfers(entry, send, refreshWarning);
 
 	function send(data) {
 		if (channel.readyState !== 'open') return;
@@ -43,7 +44,7 @@ export function share(channel, notify, copy, preview) {
 				return transfer.stop(id, packet.failed);
 			case 'ack':
 				pending.get(id)?.update('Delivered');
-				pending.delete(id);
+				if (pending.delete(id)) refreshWarning();
 				return;
 		}
 
@@ -97,17 +98,34 @@ export function share(channel, notify, copy, preview) {
 
 	function sendText(value) {
 		const row = showText(true, value);
-		row.update('Sent');
+		row.update(reconnecting ? 'Waiting for connection' : 'Sending…');
 		pending.set(++nextId, row);
+		refreshWarning();
 		send({ type: 'text', id: nextId, text: value });
 	}
 
 	const disposeComposer = composer(channel, enqueue);
 
-	return () => {
-		close();
-		disposeComposer();
-		dispose();
-		transfer.dispose();
+	return {
+		setReconnecting(value) {
+			reconnecting = value;
+			for (const row of pending.values()) {
+				row.update(value ? 'Waiting for connection' : 'Sending…');
+			}
+		},
+		leaveWarning() {
+			const warnings = [];
+			if (transfer.active) warnings.push('Unfinished file transfers will stop.');
+			if (pending.size) warnings.push('Some messages may not have reached the other device.');
+			if (transfer.awaitingDownload) warnings.push('Save received files you want to keep before leaving.');
+			warnings.push('This chat will be cleared on this device.');
+			return warnings.join(' ');
+		},
+		dispose() {
+			close();
+			disposeComposer();
+			dispose();
+			transfer.dispose();
+		},
 	};
 }

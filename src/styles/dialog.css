@@ -94,7 +94,19 @@ dialog:where(:has(#scanner:not([hidden]))) {
 	min-width: 0;
 }
 
-.camera::after {
+#camera-loading {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	color: white;
+	font-size: 14px;
+	font-weight: 700;
+}
+
+.camera:has(#camera-loading[hidden])::after {
 	content: "";
 	position: absolute;
 	inset: 0;
@@ -256,31 +268,15 @@ dialog:where(:has(#viewer:not([hidden]))) {
 }
 
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-	dialog {
+	dialog[open] {
 		--dialog-gutter: 18px;
-	}
-
-	dialog[open]:has(:is(#manual, #stun, #confirm):not([hidden])) {
 		margin: auto auto 0;
 		width: 100%;
 		max-width: none;
 		border-radius: 22px 22px 0 0;
+		padding-right: max(var(--dialog-gutter), env(safe-area-inset-right));
 		padding-bottom: max(24px, env(safe-area-inset-bottom));
-	}
-
-	dialog[open]:has(:is(#scanner, #large, #viewer, #info):not([hidden])) {
-		margin: 0;
-		width: 100%;
-		height: 100dvh;
-		max-width: none;
-		max-height: none;
-		padding: max(var(--dialog-gutter), env(safe-area-inset-top))
-			max(var(--dialog-gutter), env(safe-area-inset-right))
-			max(var(--dialog-gutter), env(safe-area-inset-bottom))
-			max(var(--dialog-gutter), env(safe-area-inset-left));
-		border: 0;
-		border-radius: 0;
-		overscroll-behavior: contain;
+		padding-left: max(var(--dialog-gutter), env(safe-area-inset-left));
 	}
 
 	dialog > :is(section, form) {
@@ -297,17 +293,12 @@ dialog:where(:has(#viewer:not([hidden]))) {
 	#large {
 		min-height: 0;
 		object-fit: contain;
-		margin: auto;
-	}
-
-	#viewer,
-	#scanner {
-		margin-block: auto;
 	}
 
 	#viewer img,
 	#scanner video {
-		max-height: calc(100dvh - 204px);
+		/* Leave room for the header and a wrapped caption or camera hint. */
+		max-height: max(96px, 92dvh - 160px - max(24px, env(safe-area-inset-bottom)));
 	}
 
 }

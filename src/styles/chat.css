@@ -72,6 +72,18 @@ main:has(#room:not([hidden])) {
 	vertical-align: middle;
 }
 
+#status[aria-busy="true"]::before {
+	background: none;
+	border: 2px solid #f4d5a5;
+	border-top-color: #9c5700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	#status[aria-busy="true"]::before {
+		animation: spin 0.85s linear infinite;
+	}
+}
+
 .offline #status:before {
 	background: #aaa3b7;
 }
@@ -125,6 +137,13 @@ main:has(#room:not([hidden])) {
 #empty p {
 	margin-top: var(--space-2);
 	font-size: 15px;
+	text-wrap: balance;
+}
+
+@media (pointer: coarse) {
+	.drop-hint {
+		display: none;
+	}
 }
 
 #feed article {
@@ -263,7 +282,7 @@ article progress {
 
 .thumbnail img {
 	display: block;
-	width: 100%;
+	max-width: 100%;
 	max-height: 260px;
 	object-fit: contain;
 }

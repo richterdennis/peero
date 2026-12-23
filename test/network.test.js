@@ -38,11 +38,11 @@ test('network diagnostics keep counts after failed pairs disappear and omit addr
 	peer.getStats = async () => new Map();
 	await collectChecks(peer, checks);
 
-	const message = connectionError(peer, checks);
-	assert.match(message, /LAN IPv4/);
-	assert.match(message, /Checks sent: 8/);
-	assert.match(message, /received: unknown/);
-	assert.doesNotMatch(message, /192\.168/);
+	const failure = connectionError(peer, checks);
+	assert.equal(failure.details['This device'], 'LAN IPv4');
+	assert.equal(failure.details['Checks sent'], 8);
+	assert.equal(failure.details['Checks received'], 'Unknown');
+	assert.doesNotMatch(JSON.stringify(failure), /192\.168/);
 });
 
 test('distinguish different IPv4 ranges from unanswered same-range checks', () => {
@@ -56,9 +56,9 @@ test('distinguish different IPv4 ranges from unanswered same-range checks', () =
 	};
 
 	const checks = { sent: 234, received: 0, replies: 0 };
-	assert.match(connectionError(peer, checks, { lan: true }), /different IPv4 ranges/);
-	assert.match(connectionError(peer, checks, { lan: false }), /No checks came back/);
+	assert.match(connectionError(peer, checks, { lan: true }).message, /different IPv4 ranges/);
+	assert.match(connectionError(peer, checks, { lan: false }).message, /No checks came back/);
 	peer.remoteDescription = description('192.168.1.39');
-	assert.match(connectionError(peer, checks, { lan: true }), /No checks came back/);
-	assert.doesNotMatch(connectionError(peer, checks), /192\.168/);
+	assert.match(connectionError(peer, checks, { lan: true }).message, /No checks came back/);
+	assert.doesNotMatch(JSON.stringify(connectionError(peer, checks)), /192\.168/);
 });

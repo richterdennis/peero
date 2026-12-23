@@ -143,6 +143,12 @@ test('device tabs, scanner geometry and backdrop dismissal', async (t) => {
 	await host.screenshot({ path: '.test-output/home.png', fullPage: true });
 	await host.click('#enlarge');
 	await host.waitForSelector('#large');
+	await host.evaluate(() => {
+		document.querySelector('dialog').close();
+		document.querySelector('#enlarge').click();
+	});
+
+	await host.locator('#large').evaluate((image) => image.decode());
 	await host.keyboard.press('Escape');
 	await host.waitForFunction(() => !document.querySelector('#large').hasAttribute('src'));
 	await host.click('#help');
@@ -234,6 +240,18 @@ test('bidirectional messages, links and file downloads', async (t) => {
 		'https://example.org/',
 	);
 
+	await host.evaluate(() => {
+		navigator.clipboard.writeText = async (value) => {
+			window.copied = value;
+		};
+	});
+
+	const copy = host.locator('#feed .mine button');
+	const icon = await copy.innerHTML();
+	await copy.click();
+	assert.equal(await host.evaluate(() => window.copied), 'Hello 🌍 <script>');
+	assert.notEqual(await copy.innerHTML(), icon);
+
 	const buffer = randomBytes(1300001);
 	await guest.setInputFiles('#files', {
 		name: 'sample.bin',
@@ -251,6 +269,32 @@ test('bidirectional messages, links and file downloads', async (t) => {
 	});
 
 	await guest.getByRole('link', { name: 'Save file', exact: true }).waitFor();
+	await guest.click('#leave');
+	assert.match(await guest.innerText('#confirm p'), /Save received files/);
+	await guest.click('#cancel');
+	await host.click('.brand');
+	assert.doesNotMatch(await host.innerText('#confirm p'), /Save received files/);
+});
+
+test('tall mobile previews keep the download action visible with a wrapped filename', async (t) => {
+	const { host, guest } = await pair(t);
+	const name = 'My-long-vacation-photo-from-today.png';
+	const png = await host.evaluate(() => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 600;
+		canvas.height = 1200;
+		return canvas.toDataURL().split(',')[1];
+	});
+
+	await host.setInputFiles('#files', { name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+	await guest.getByRole('button', { name: `View ${name}` }).click();
+	await guest.locator('#viewer img').evaluate((image) => image.decode());
+	for (const width of [375, 320]) {
+		await guest.setViewportSize({ width, height: 640 });
+		await checkBottomSheet(guest);
+		assert.ok(await guest.locator('#viewer').evaluate((viewer) =>
+			viewer.scrollWidth === viewer.clientWidth && viewer.scrollHeight === viewer.clientHeight));
+	}
 });
 
 test('image preview, download and clipboard draft', async (t) => {
@@ -265,6 +309,7 @@ test('image preview, download and clipboard draft', async (t) => {
 	for (const [index, page] of [host, guest].entries()) {
 		const image = page.getByRole('button', { name: 'View devices.png' });
 		await image.waitFor();
+		assert.ok(await image.locator('img').evaluate((img) => img.width <= img.naturalWidth));
 		assert.equal(await image.locator('svg').count(), 0);
 		assert.equal(
 			await image.evaluate((el) => getComputedStyle(el).cursor),
@@ -287,6 +332,12 @@ test('image preview, download and clipboard draft', async (t) => {
 
 		await image.click();
 		await page.waitForSelector('#viewer img');
+		await image.evaluate((button) => {
+			document.querySelector('dialog').close();
+			button.click();
+		});
+
+		await page.locator('#viewer img').evaluate((img) => img.decode());
 		await checkDialogHeader(page);
 		assert.ok(
 			await page
@@ -303,18 +354,8 @@ test('image preview, download and clipboard draft', async (t) => {
 				'0px',
 			);
 
-			assert.deepEqual(await page.locator('dialog').boundingBox(), {
-				x: 0,
-				y: 0,
-				...page.viewportSize(),
-			});
-
-			assert.equal(
-				await page
-					.locator('dialog')
-					.evaluate((el) => getComputedStyle(el).borderRadius),
-				'0px',
-			);
+			await checkBottomSheet(page);
+			assert.ok((await page.locator('dialog').boundingBox()).height < 300);
 		}
 
 		assert.ok(
@@ -355,6 +396,7 @@ test('image preview, download and clipboard draft', async (t) => {
 	const urls = await host.locator('#room img').evaluateAll((images) => images.map((image) => image.src));
 	assert.equal(urls.length, 3);
 	await host.click('#leave');
+	assert.doesNotMatch(await host.innerText('#confirm p'), /Save received files/);
 	await host.click('#confirm a');
 	await host.waitForSelector('#pair');
 
@@ -379,10 +421,40 @@ test('cancel and confirm disconnect', async (t) => {
 	assert.ok(await host.locator('dialog').isHidden());
 	assert.ok(await host.locator('#room').isVisible());
 	await host.click('#leave');
+	assert.doesNotMatch(await host.innerText('#confirm p'), /Save received files/);
+	await guest.setInputFiles('#files', {
+		name: 'late.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('Keep this'),
+	});
+
+	await host.locator('#confirm p').filter({ hasText: 'Save received files' }).waitFor();
 	await host.click('#confirm a');
 	await guest.getByText('Disconnected', { exact: true }).waitFor();
 	await host.waitForSelector('#pair');
 	assert.equal((await host.inputValue('#manual textarea')).length, 0);
+});
+
+test('a late clipboard result cannot mark a replacement code as copied', async (t) => {
+	const page = await pageFor(t);
+	const host = await pageFor(t);
+	await page.goto(url);
+	await host.goto(url);
+	await page.evaluate(() => {
+		navigator.clipboard.writeText = () => new Promise((resolve) => {
+			window.finishCopy = resolve;
+		});
+	});
+
+	await page.click('#copy');
+	await page.goto(await readCode(host));
+	await page.waitForSelector('#guest');
+	await page.waitForSelector('#copy:enabled');
+
+	const icon = await page.locator('#copy svg').innerHTML();
+	await page.evaluate(() => window.finishCopy());
+	assert.equal(await page.locator('#copy svg').innerHTML(), icon);
+	assert.ok(await page.isHidden('#toast'));
 });
 
 test('a late reply cannot change a fresh pairing attempt', async (t) => {
@@ -454,6 +526,60 @@ test('tunnel mode and connection diagnostics', async (t) => {
 	await checkTunnelFailure(await pageFor(t), url);
 });
 
+test('mobile STUN loading keeps the code space stable and clears on failure', async (t) => {
+	const page = await pageFor(t, { viewport: { width: 375, height: 812 } });
+	await page.addInitScript(() => {
+		window.RTCPeerConnection = class extends RTCPeerConnection {
+			constructor() {
+				super({ iceServers: [] });
+			}
+
+			async setLocalDescription() {
+				await new Promise((resolve, reject) => {
+					window.ready = resolve;
+					window.fail = reject;
+				});
+
+				return super.setLocalDescription();
+			}
+		};
+	});
+
+	await page.goto(`${url}?lan=0`);
+	await page.fill('#stun-url', 'stun:a.example');
+	await page.click('#stun button');
+	await page.waitForSelector('#qr-loading');
+	assert.match(await page.innerText('#qr-loading'), /STUN/);
+	assert.ok(await page.isDisabled('#paste-reply'));
+	assert.ok(await page.isHidden('#enlarge'));
+	await page.evaluate(() => document.fonts.ready);
+	await page.waitForFunction(() => getComputedStyle(document.querySelector('#qr-loading')).opacity === '1');
+	await page.screenshot({ path: '.test-output/loading.png', fullPage: true });
+
+	const box = await page.locator('#qr-loading').boundingBox();
+	await page.evaluate(() => window.ready());
+	await readCode(page);
+	assert.ok(await page.isHidden('#qr-loading'));
+	assert.deepEqual(await page.locator('#qr').boundingBox(), box);
+	assert.ok(await page.isEnabled('#paste-reply'));
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.click('#local-only');
+	await page.waitForSelector('#qr-loading');
+	assert.equal(await page.locator('.qr-spinner').evaluate((el) => getComputedStyle(el, '::before').animationName), 'none');
+	await page.click('#tab-b');
+	await page.evaluate(() => window.fail(new Error()));
+	await page.waitForFunction(() => !document.querySelector('#invite-error').hidden);
+	assert.ok(await page.isVisible('#scan-invite'));
+	assert.ok(await page.isHidden('#invite-error'));
+	await page.click('#tab-a');
+	await page.waitForSelector('#invite-error');
+	assert.ok(await page.isHidden('#qr-loading'));
+	assert.ok(await page.isHidden('#enlarge'));
+	await page.click('#invite-error button');
+	await page.waitForSelector('#qr-loading');
+	assert.ok(await page.isHidden('#invite-error'));
+});
+
 test('starting over during an early check discards the unpublished reply', async (t) => {
 	const host = await pageFor(t);
 	const guest = await pageFor(t);
@@ -468,6 +594,7 @@ test('starting over during an early check discards the unpublished reply', async
 
 	await guest.goto(await readCode(host));
 	await guest.waitForFunction(() => !!window.trial);
+	assert.match(await guest.innerText('#qr-loading'), /Creating reply code/);
 	assert.ok(await guest.locator('#copy').isDisabled());
 	assert.ok(await guest.locator('#enlarge').isDisabled());
 	await guest.click('#guest a');
@@ -507,6 +634,29 @@ test('network changes warn without invalidating the current invite', async (t) =
 	await host.evaluate(() => window.dispatchEvent(new Event('offline')));
 	await host.waitForSelector('#pairing-status');
 	assert.ok(await host.locator('#scan').isEnabled());
+});
+
+async function checkBottomSheet(page) {
+	const { width, height } = page.viewportSize();
+	const dialog = page.locator('dialog');
+	const box = await dialog.boundingBox();
+	assert.equal(box.x, 0);
+	assert.equal(box.width, width);
+	assert.ok(box.y > 0);
+	assert.ok(Math.abs(box.y + box.height - height) < 1);
+	assert.equal(await dialog.evaluate((el) => getComputedStyle(el).borderRadius), '22px 22px 0px 0px');
+}
+
+test('mobile dialogs fit their content and leave the backdrop accessible', async (t) => {
+	const page = await pageFor(t, { viewport: { width: 375, height: 812 }, hasTouch: true });
+	await page.goto(url);
+	for (const button of ['#enlarge', '#help', '#paste-reply', '#switch-mode']) {
+		await page.tap(button);
+		await page.waitForSelector('dialog');
+		await checkBottomSheet(page);
+		await page.touchscreen.tap(12, 12);
+		await page.waitForSelector('dialog', { state: 'hidden' });
+	}
 });
 
 async function checkDialogHeader(page) {
@@ -608,6 +758,7 @@ async function checkReversePairing(initiator, answerer, url, timing) {
 	await paste(initiator, reply);
 	if (timing === 'manual') {
 		await initiator.getByText('Connecting…', { exact: true }).waitFor();
+		assert.equal(await initiator.getAttribute('#scan', 'aria-busy'), 'true');
 		await initiator.clock.fastForward(60000);
 		await initiator.getByText('Still connecting.', { exact: false }).waitFor();
 		assert.ok(await initiator.locator('#new-invite').isVisible());
@@ -712,6 +863,21 @@ test('STUN fallback waits for the scan when the early check gets no response', a
 	await paste(host, reply);
 	await host.waitForSelector('#room');
 	await guest.waitForSelector('#room');
+	await host.evaluate(() => {
+		const send = RTCDataChannel.prototype.send;
+		RTCDataChannel.prototype.send = function (data) {
+			if (typeof data === 'string' && JSON.parse(data).type === 'ack') {
+				window.releaseAck = () => send.call(this, data);
+				return;
+			}
+
+			send.call(this, data);
+		};
+	});
+
+	await guest.fill('#message', 'Awaiting confirmation');
+	await guest.click('#composer .primary');
+	await host.waitForFunction(() => !!window.releaseAck);
 	await guest.evaluate(() => {
 		window.setPeerState = (value) => {
 			Object.defineProperty(window.currentPeer, 'connectionState', { value, configurable: true });
@@ -723,8 +889,20 @@ test('STUN fallback waits for the scan when the early check gets no response', a
 
 	await guest.clock.fastForward(60000);
 	assert.equal(await guest.locator('#status').textContent(), 'Reconnecting…');
+	assert.equal(await guest.getAttribute('#status', 'aria-busy'), 'true');
+	await guest.getByText('You · Waiting for connection').waitFor();
+	await guest.fill('#message', 'Keep this draft');
+	await guest.click('#leave');
+	assert.match(await guest.innerText('#confirm p'), /Some messages/);
 	await guest.evaluate(() => window.setPeerState('connected'));
 	assert.equal(await guest.locator('#status').textContent(), 'Connected');
+	assert.equal(await guest.getAttribute('#status', 'aria-busy'), 'false');
+	await guest.getByText('You · Sending…').waitFor();
+	await host.evaluate(() => window.releaseAck());
+	await guest.getByText('You · Delivered').waitFor();
+	assert.doesNotMatch(await guest.innerText('#confirm p'), /Some messages/);
+	await guest.click('#cancel');
+	assert.equal(await guest.inputValue('#message'), 'Keep this draft');
 	assert.ok(await guest.locator('#composer').isVisible());
 	await guest.evaluate(() => window.setPeerState('failed'));
 	assert.equal(await guest.locator('#status').textContent(), 'Disconnected');
@@ -784,6 +962,30 @@ test('Device B can configure STUN before scanning and reuse its own server', asy
 	await paste(host, await readCode(guest));
 	await guest.waitForSelector('#room');
 	await host.waitForSelector('#room');
+});
+
+test('canceling a new STUN invite keeps the previous recovery actions available', async (t) => {
+	const host = await pageFor(t);
+	const guest = await pageFor(t);
+	await host.goto(url);
+	await guest.addInitScript(() => {
+		RTCPeerConnection.prototype.setRemoteDescription = async () => {
+			throw Error();
+		};
+	});
+
+	await guest.goto(await readCode(host));
+	await guest.waitForSelector('#restart');
+	await host.click('.brand');
+
+	const invite = new URL(await readCode(host));
+	invite.hash = invite.hash.replace(/^#1o/, '#1O');
+	await guest.goto(invite.href);
+	await guest.waitForSelector('#stun-url');
+	await guest.click('#close');
+	assert.ok(await guest.isVisible('#restart'));
+	await guest.click('#restart');
+	await guest.waitForSelector('#scan-invite');
 });
 
 test('opening a different-network invite requires a local STUN choice', async (t) => {
@@ -884,13 +1086,20 @@ async function checkTunnelFailure(page, url) {
 	});
 
 	await page
-		.getByText('The first device did not connect.', { exact: false })
+		.getByText('Device A did not connect', { exact: false })
 		.waitFor();
 
-	assert.match(
-		await page.locator('#error').innerText(),
-		/This device: .*Other device:/,
-	);
+	assert.ok(await page.isHidden('#error dl'));
+	await page.click('#error summary');
+	assert.ok(await page.isVisible('#error dl'));
+	assert.deepEqual(await page.locator('#error dt').allTextContents(), [
+		'This device',
+		'Other device',
+		'ICE state',
+		'Checks sent',
+		'Checks received',
+		'Replies',
+	]);
 
 	await page.click('#retry-mode');
 	await page.waitForSelector('#lan-mode');
@@ -927,6 +1136,9 @@ async function checkStreaming(sender, receiver) {
 	});
 
 	await receiver.getByText('Peer · Incoming file').waitFor();
+	await receiver.click('#leave');
+	assert.match(await receiver.innerText('#confirm p'), /Unfinished file transfers/);
+	await receiver.click('#cancel');
 	await sender.fill('#message', 'Still here');
 	await sender.click('#composer .primary');
 	await receiver.getByText('Still here').waitFor();
@@ -1016,6 +1228,7 @@ test('late camera permission cannot replace the reopened scanner', async (t) => 
 	await page.click('#close');
 	await page.click('#tab-b');
 	await page.click('#scan-invite');
+	assert.ok(await page.isVisible('#camera-loading'));
 	await page.evaluate(() => {
 		window.currentTrack = window.grant(1);
 	});
@@ -1029,6 +1242,7 @@ test('late camera permission cannot replace the reopened scanner', async (t) => 
 	});
 
 	await page.waitForFunction(() => window.lateTrack.readyState === 'ended');
+	await page.waitForSelector('#camera-loading', { state: 'hidden' });
 	assert.equal(await page.evaluate(() => window.currentTrack.readyState), 'live');
 	await page.click('#close');
 	await page.waitForFunction(() => window.currentTrack.readyState === 'ended');
@@ -1073,11 +1287,7 @@ test('native detection skips the decoder and fits a landscape phone', async (t) 
 		() => document.querySelector('video').videoWidth > 0,
 	);
 
-	assert.deepEqual(await page.locator('dialog').boundingBox(), {
-		x: 0,
-		y: 0,
-		...page.viewportSize(),
-	});
+	await checkBottomSheet(page);
 
 	assert.ok(
 		await page
@@ -1105,6 +1315,9 @@ test('wrong pasted link types leave both pairing roles intact', async (t) => {
 	await page.fill('#manual textarea', invite);
 	await page.click('#manual button');
 	await page.waitForSelector('#error');
+	assert.ok(await page.isHidden('#restart'));
+	await page.click('#dismiss-error');
+	assert.ok(await page.isHidden('#error'));
 	assert.equal(await readCode(page), original);
 	await other.goto(original);
 
@@ -1256,6 +1469,19 @@ test('repeated native misses fall back to the bundled QR reader', async (t) => {
 	await scanCode(scanner, source, '#scan-invite', { nativeMisses: true });
 	await scanner.waitForSelector('#guest');
 	assert.ok(await scanner.evaluate(() => window.misses >= 3));
+});
+
+test('a broken invite offers a fresh start without network diagnostics', async (t) => {
+	const page = await pageFor(t, { viewport: { width: 320, height: 640 } });
+	await page.goto(`${url}#invalid`);
+	await page.waitForSelector('#error');
+	assert.ok(await page.isHidden('#error details'));
+	assert.ok(await page.isHidden('#retry-mode'));
+	assert.ok(await page.isHidden('#dismiss-error'));
+	assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+	await page.click('#restart');
+	await page.waitForSelector('#enlarge:enabled');
+	assert.ok(await page.isHidden('#error'));
 });
 
 test('a valid invite restores pairing after an invalid fragment in the same tab', async (t) => {
