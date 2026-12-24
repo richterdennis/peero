@@ -122,6 +122,124 @@ async function pair(t) {
 	return { host, guest };
 }
 
+test('mobile browser tabs offer installation and installed phones start on Device B', async (t) => {
+	for (const [mobile, standalone] of [[false, false], [false, true], [true, true], [true, false]]) {
+		const page = await pageFor(t, { viewport: { width: 320, height: 720 } });
+		await page.addInitScript(({ mobile, standalone }) => {
+			Object.defineProperty(navigator, 'userAgentData', { value: { mobile } });
+
+			const match = window.matchMedia.bind(window);
+			window.matchMedia = (query) => {
+				if (query === '(display-mode: browser)') return match(standalone ? 'not all' : 'all');
+				if (query === '(display-mode: standalone)') return match(standalone ? 'all' : 'not all');
+				return match(query);
+			};
+
+			window.prompts = 0;
+			window.offerInstall = () => {
+				const event = new Event('beforeinstallprompt', { cancelable: true });
+				event.prompt = async () => window.prompts++;
+				return !window.dispatchEvent(event);
+			};
+		}, { mobile, standalone });
+
+		await page.goto(url);
+		assert.ok(await page.isVisible(mobile && standalone ? '#panel-b' : '#panel-a'));
+		if (mobile && standalone) {
+			await page.click('#tab-a');
+			await page.click('.brand');
+			assert.ok(await page.isVisible('#panel-a'));
+			await page.reload();
+			assert.ok(await page.isVisible('#scan-invite'));
+		}
+
+		assert.ok(await page.isHidden('#install'));
+		assert.equal(await page.evaluate(() => window.offerInstall()), mobile && !standalone);
+		if (!mobile || standalone) {
+			assert.ok(await page.isHidden('#install'));
+			continue;
+		}
+
+		await page.waitForSelector('#install');
+		assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+		await page.screenshot({ path: '.test-output/install.png', clip: { x: 0, y: 0, width: 320, height: 100 } });
+		await page.getByRole('button', { name: 'Install Peero' }).click();
+		assert.equal(await page.evaluate(() => window.prompts), 1);
+		assert.ok(await page.isHidden('#install'));
+		await page.evaluate(() => window.offerInstall());
+		await page.waitForSelector('#install');
+		await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+		assert.ok(await page.isHidden('#install'));
+	}
+});
+
+test('Android share target stages links and files offline until explicit submission', async (t) => {
+	const site = await preview({ base: '/peero/', preview: { host: '127.0.0.1', port: 0 } });
+	const start = site.resolvedUrls.local[0];
+	const phone = await pageFor(t, { viewport: { width: 360, height: 800 } });
+	const host = await pageFor(t);
+	try {
+		await host.goto(start);
+		await phone.goto(start);
+		await phone.waitForFunction(() => navigator.serviceWorker.controller);
+	}
+	finally {
+		await site.close();
+	}
+
+	async function share(files, text, url = '') {
+		await phone.evaluate(async ({ files, text, url }) => {
+			const manifest = await (await fetch(document.querySelector('link[rel="manifest"]').href)).json();
+			const { action, method, enctype, params } = manifest.share_target;
+			const form = document.createElement('form');
+			Object.assign(form, { action, method, enctype });
+
+			form.addEventListener('formdata', ({ formData }) => {
+				formData.append(params.text, text);
+				formData.append(params.url, url);
+				for (const name of files) {
+					formData.append(params.files[0].name, new File([name], name, { type: 'text/plain' }));
+				}
+			});
+
+			document.body.append(form);
+			form.submit();
+		}, { files, text, url });
+
+		await phone.waitForSelector('#incoming');
+		assert.equal(phone.url(), start);
+		assert.ok(await phone.isVisible('#scan-invite'));
+	}
+
+	const link = 'https://example.org/shared';
+	await share([], link, link);
+	assert.equal(await phone.innerText('#incoming strong'), link);
+	await phone.click('#incoming button');
+	assert.ok(await phone.isHidden('#incoming'));
+	await share([], ' '.repeat(2) + 'x'.repeat(3999));
+	assert.equal(await phone.innerText('#incoming strong'), 'Shared text.txt');
+	await phone.click('#incoming button');
+
+	const text = `  See ${link}/more`;
+	await share(['keep.txt', 'remove.txt'], text, link);
+	await paste(phone, await readCode(host));
+	await paste(host, await readCode(phone));
+	await phone.waitForSelector('#room');
+	assert.equal(await phone.inputValue('#message'), `${text}\n${link}`);
+	assert.equal(await phone.locator('#draft button').count(), 2);
+	await phone.locator('#draft button').last().click();
+	assert.equal(await host.locator('#feed .meta').count(), 0);
+	await phone.click('#composer .primary');
+	await host.locator('#feed .text').waitFor();
+	assert.equal(await host.textContent('#feed .text'), `${text}\n${link}`);
+
+	const download = host.waitForEvent('download');
+	await host.getByRole('link', { name: 'Save file', exact: true }).click();
+	assert.equal(await readFile(await (await download).path(), 'utf8'), 'keep.txt');
+	assert.ok(await phone.isHidden('#draft'));
+	assert.equal(await phone.getByText('remove.txt').count(), 0);
+});
+
 test('installed assets support a fresh invite and reply scan without the web host', async (t) => {
 	const site = await preview({ base: '/peero/', preview: { host: '127.0.0.1', port: 0 } });
 	const start = site.resolvedUrls.local[0];
@@ -1642,6 +1760,7 @@ test('blocked storage keeps appearance and STUN usable without promising persist
 	});
 
 	await page.goto(url);
+	assert.equal(await page.locator('link[rel="manifest"]').count(), 0);
 	await chooseTheme(page, 'dark');
 	assert.match(await page.textContent('#themes p'), /this tab only/);
 	await page.click('#switch-mode');

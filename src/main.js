@@ -38,6 +38,8 @@ import { watch } from './pairing/connection.js';
 import { dialog, setupPairingDialogs, chooseStunServer } from './ui/dialog.js';
 import { setupAppearance } from './ui/appearance.js';
 import { setupOffline } from './offline/updates.js';
+import { isMobile, publishManifest, setupInstall } from './offline/install.js';
+import { receiveShare } from './offline/incoming.js';
 
 const $ = (selector) => document.querySelector(selector);
 let peer, session, link, disposeSession, toastTimer, stun, recovery;
@@ -77,9 +79,13 @@ createIcons({
 });
 
 setupAppearance(notify);
+setupInstall(notify);
 
-// The development tunnel injects a temporary origin and serves live builds.
-if (import.meta.env.PROD && 'serviceWorker' in navigator && !$('meta[name="peero-origin"]')) {
+// The live tunnel serves a manifest without a share target.
+if ($('meta[name="peero-origin"]')) {
+	publishManifest();
+}
+else if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 	setupOffline().catch((error) => {
 		console.warn('Peero offline setup failed', error);
 	});
@@ -507,7 +513,7 @@ function openLink(event) {
 }
 
 const initial = location.href;
-
+const share = location.hash.startsWith('#share-') ? location.hash.slice('#share-'.length) : null;
 const joining = location.hash.length > 1;
 if (joining) history.replaceState(null, '', location.pathname);
 
@@ -527,13 +533,25 @@ else if (
 	error({ title: 'Browser update needed', message: "Update your browser to use Peero's QR codes and pairing links.", restartable: false });
 }
 else {
+	let shareFailed = false;
+	if (share) {
+		try {
+			await receiveShare(share);
+		}
+		catch {
+			shareFailed = true;
+		}
+	}
+
 	setupPairing();
 	window.addEventListener('hashchange', openLink);
-	if (joining) {
+	if (joining && !share) {
 		$('#pair').hidden = true;
 		accept(initial);
 	}
 	else {
+		if (share || (isMobile && matchMedia('(display-mode: standalone)').matches)) selectTab($('#tab-b'));
 		start(null, new URL(initial).searchParams.get('lan') !== '0');
+		if (shareFailed) notify('Could not open shared items. Try sharing again.');
 	}
 }

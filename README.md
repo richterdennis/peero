@@ -20,9 +20,11 @@ Peero follows your system’s light or dark theme. Open **Appearance** next to *
 
 ## Install and use offline
 
-Installation is optional. In Chrome on Android, open Peero and choose **Add to Home screen → Install** from the browser menu. On desktop, look for the install icon in the address bar.
+Installation is optional. On mobile, tap **Install** in Peero’s header when your browser offers installation, then confirm. In Chrome on Android, you can also choose **Add to Home screen → Install** from the browser menu. On desktop, look for the install icon in the address bar.
 
 When an update is ready, the connection screen offers **Update now** or **Later**. Finish any chats and close other Peero tabs and windows before updating. Updating reloads Peero and generates a new invite. If you choose **Later**, the update can still activate automatically once all Peero windows and tabs close.
+
+The installed mobile app opens on **Device B** so you can scan an invite right away. Switch to **Device A** to show an invite instead.
 
 On Android, tapping an invite in your camera app can open the installed Peero app if the link belongs to the same site and installation path. Some camera apps open a browser directly. For a reconnection code, use Peero’s scanner in the original chat.
 
@@ -31,6 +33,14 @@ Open Peero online once on each device and let it finish downloading. The product
 ## Send and save files
 
 Drop files into the chat or select them with the paperclip. You can keep chatting while a file transfers. Tap an image preview to enlarge it.
+
+### Share from Android
+
+With Peero installed through Chrome, choose **Share → Peero** in another app to share text, a link or files. Peero opens on **Device B**. Use **Scan invite code** in that window to pair, review the draft, then tap **Send**. You can remove individual files or discard the whole share before pairing. Text longer than 4,000 characters becomes a text file.
+
+Sharing to Peero starts a new pairing and can end a chat running in the installed app. Finish any transfers first. To send into an existing chat, use its paperclip or paste the link there. Reloading or closing Peero discards an unsent share.
+
+The installed service worker intercepts the share locally, including offline. Android delivers the items as a form submission. If the service worker is missing, for example after clearing site data, the browser may send that submission to the site host. Reopen Peero online after clearing site data before using the share menu again.
 
 ### Optional destination folder
 

@@ -11,7 +11,7 @@
 	color: var(--accent);
 }
 
-body:has(#pair:not([hidden]) .connection-info:not([hidden]) #switch-mode:not([hidden])) #update {
+body:has(#pair:not([hidden]) .connection-info:not([hidden]) #switch-mode:not([hidden])) #update:has(+ #incoming[hidden]) {
 	display: flex;
 }
 
@@ -447,4 +447,31 @@ video {
 	.privacy {
 		gap: var(--space-1);
 	}
+}
+
+#incoming {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	width: min(440px, calc(100% - 32px));
+	margin: 0 auto var(--space-3);
+	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+	font-size: 14px;
+	color: var(--accent);
+}
+
+#incoming div {
+	flex: 1;
+	min-width: 0;
+}
+
+#incoming strong {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#incoming button {
+	width: 44px;
 }

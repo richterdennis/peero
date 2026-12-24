@@ -55,7 +55,15 @@ const watcher = await build({
 
 					if (!next.has('/index.html')) throw Error('Missing Peero index');
 
-					if (preview) next.set('/sw.js', await buildWorker(next));
+					if (preview) {
+						next.set('/sw.js', await buildWorker(next));
+					}
+					else {
+						// Live development has no service worker to intercept incoming shares.
+						const manifest = JSON.parse(next.get('/manifest.webmanifest'));
+						delete manifest.share_target;
+						next.set('/manifest.webmanifest', JSON.stringify(manifest));
+					}
 
 					if (assets.size) {
 						console.log(preview

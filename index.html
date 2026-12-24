@@ -19,7 +19,6 @@
 		</script>
 		<meta name="referrer" content="no-referrer">
 		<link rel="icon" href="./mark.svg">
-		<link rel="manifest" href="./manifest.webmanifest">
 		<link rel="apple-touch-icon" href="./icon-192.png">
 		<title>Peero · Direct sharing</title>
 		<script type="module" src="./src/main.js"></script>
@@ -52,8 +51,20 @@
 				<button value="dark"><i data-lucide="moon"></i>Dark<i data-lucide="check"></i></button>
 				<p>Your preference is saved on this device.</p>
 			</div>
-			<button class="outline" id="help">
-				<i data-lucide="circle-help"></i>How it works
+			<button
+				class="outline"
+				id="help"
+				aria-label="How it works"
+			>
+				<i data-lucide="circle-help"></i><span>How it works</span>
+			</button>
+			<button
+				class="outline"
+				id="install"
+				aria-label="Install Peero"
+				hidden
+			>
+				<i data-lucide="download"></i>Install
 			</button>
 		</header>
 		<aside
@@ -65,6 +76,18 @@
 			<strong role="status">A new version of Peero is ready.</strong>
 			<button id="update-later">Later</button>
 			<button class="primary" id="update-now">Update now</button>
+		</aside>
+		<aside
+			id="incoming"
+			class="card"
+			hidden
+		>
+			<i data-lucide="paperclip"></i>
+			<div>
+				<strong></strong>
+				<p>Connect to review and send.</p>
+			</div>
+			<button aria-label="Discard shared items"><i data-lucide="x"></i></button>
 		</aside>
 		<main>
 			<button

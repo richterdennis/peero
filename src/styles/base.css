@@ -237,6 +237,11 @@ header {
 	background: var(--raised);
 }
 
+#install {
+	border-radius: var(--radius);
+	background: var(--wash);
+}
+
 #appearance,
 #help {
 	color: light-dark(#4d446a, #ded8ef);
@@ -418,6 +423,7 @@ textarea {
 		right: var(--space-3);
 	}
 
+	#install,
 	#help {
 		padding: var(--space-2);
 		font-size: 13px;
@@ -440,4 +446,20 @@ textarea {
 		width: 90%;
 	}
 
+}
+
+@media (max-width: 440px) {
+	header:has(#install:not([hidden])) #help span {
+		display: none;
+	}
+
+	header:has(#install:not([hidden])) #help {
+		width: 40px;
+	}
+}
+
+@media (max-width: 340px) {
+	header:has(#install:not([hidden])) {
+		gap: var(--space-1);
+	}
 }

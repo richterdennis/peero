@@ -1,6 +1,20 @@
+import { publishManifest } from './install.js';
+
 export async function setupOffline() {
 	const service = navigator.serviceWorker;
 	const registration = await service.register('./sw.js');
+
+	// Only advertise Android's POST target once this app can intercept it locally.
+	function publishWhenControlled() {
+		if (!service.controller || service.controller !== registration.active) return;
+
+		service.removeEventListener('controllerchange', publishWhenControlled);
+		publishManifest();
+	}
+
+	service.addEventListener('controllerchange', publishWhenControlled);
+	publishWhenControlled();
+
 	const banner = document.querySelector('#update');
 	const status = banner.querySelector('strong');
 	const button = banner.querySelector('#update-now');

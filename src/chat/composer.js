@@ -1,4 +1,7 @@
+import { takeShare } from '../offline/incoming.js';
 import { createElement, X } from 'lucide';
+
+const isImage = (file) => /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type);
 
 export function composer(channel, enqueue) {
 	const message = document.querySelector('#message');
@@ -10,40 +13,53 @@ export function composer(channel, enqueue) {
 		files.value = '';
 	};
 
-	// Pasting stages a screenshot until the user explicitly sends it.
+	// Shared files and pasted images stay in the draft until Send.
 	const draft = document.querySelector('#draft');
-	let pasted;
+	const attachments = new Map();
 	function clearDraft() {
-		if (pasted) URL.revokeObjectURL(draft.querySelector('img').src);
-		pasted = null;
+		for (const image of draft.querySelectorAll('img')) URL.revokeObjectURL(image.src);
+		attachments.clear();
 		draft.replaceChildren();
 		draft.hidden = true;
 		message.oninput();
 	}
 
-	message.onpaste = (event) => {
-		const image = Array.from(event.clipboardData.files).find((file) => /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type));
-		if (!image) return;
-
-		event.preventDefault();
-		clearDraft();
-		pasted = image;
-
-		const img = document.createElement('img');
-		img.src = URL.createObjectURL(image);
-		img.alt = '';
-
+	function attach(file) {
+		const row = document.createElement('div');
 		const remove = document.createElement('button');
 		remove.type = 'button';
-		remove.setAttribute('aria-label', 'Remove attachment');
+		remove.setAttribute('aria-label', `Remove attachment: ${file.name}`);
 		remove.append(createElement(X));
 		remove.onclick = () => {
-			clearDraft();
+			const image = row.querySelector('img');
+			if (image) URL.revokeObjectURL(image.src);
+			attachments.delete(row);
+			row.remove();
+			draft.hidden = !attachments.size;
+			message.oninput();
 			message.focus();
 		};
 
-		draft.append(img, image.name, remove);
+		if (isImage(file)) {
+			const image = document.createElement('img');
+			image.loading = 'lazy';
+			image.src = URL.createObjectURL(file);
+			image.alt = '';
+			row.append(image);
+		}
+
+		row.append(file.name, remove);
+		attachments.set(row, file);
+		draft.append(row);
 		draft.hidden = false;
+	}
+
+	message.onpaste = (event) => {
+		const image = Array.from(event.clipboardData.files).find(isImage);
+		if (!image) return;
+
+		event.preventDefault();
+		attach(image);
 		message.oninput();
 	};
 
@@ -51,18 +67,24 @@ export function composer(channel, enqueue) {
 	message.oninput = () => {
 		message.style.height = 'auto';
 		message.style.height = `${message.scrollHeight}px`;
-		message.form.querySelector('.primary').disabled = !message.value.trim() && !pasted;
+		message.form.querySelector('.primary').disabled = !message.value.trim() && !attachments.size;
 	};
+
+	const shared = takeShare();
+	if (shared) {
+		message.value = shared.text;
+		for (const file of shared.files) attach(file);
+		message.oninput();
+	}
 
 	message.form.onsubmit = (event) => {
 		event.preventDefault();
 
-		const items = [];
-		if (pasted) items.push(pasted);
+		const items = [...attachments.values()];
 		if (message.value.trim()) items.push(message.value);
 		if (!enqueue(items)) return;
 
-		if (pasted) clearDraft();
+		if (attachments.size) clearDraft();
 		message.value = '';
 		message.oninput();
 		message.focus();
